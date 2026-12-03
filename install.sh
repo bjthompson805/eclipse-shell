@@ -34,7 +34,7 @@ if command -v doas >/dev/null 2>&1; then as_root=doas; else as_root=sudo; fi
 
 # ---- packages ----------------------------------------------------------------
 
-packages="gtk4 adwaita-icon-theme gtk4-layer-shell rust curl wallust papirus-icon-theme nerd-fonts-jetbrainsmono pipewire pipewire-spa-oss-ng wireplumber webp-pixbuf-loader awww hyprsunset mpv mpv-mpris yt-dlp dbus consolekit2 polkit bsdisks wf-recorder slurp grim wl-clipboard cliphist"
+packages="gtk4 adwaita-icon-theme gtk4-layer-shell rust curl wallust papirus-icon-theme nerd-fonts-jetbrainsmono pipewire pipewire-spa-oss-ng wireplumber webp-pixbuf-loader awww hyprsunset mpv mpv-mpris yt-dlp dbus consolekit2 polkit bsdisks wf-recorder slurp grim wl-clipboard cliphist kcalc"
 if [ $system -eq 1 ]; then
 	# Ask for the password once, up front, so a missing tty fails here.
 	if [ "$as_root" = sudo ] && ! sudo -v; then
@@ -101,6 +101,36 @@ for app in EclipseHub EclipseWalls EclipseRecorder; do
 	sed "s|^Exec=eclipse-shell|Exec=$HOME/.local/bin/eclipse-shell|" \
 		"$repo/data/io.github.bjthompson805.$app.desktop" >"$apps/io.github.bjthompson805.$app.desktop"
 done
+
+# ---- markdown-writer ---------------------------------------------------------
+
+# The notepad (Super+Alt+N). It ships Linux packages only, so it is built
+# from its latest release tag. Offline or broken, the copy already in
+# ~/.local/bin stays and the install goes on.
+mw="${XDG_CACHE_HOME:-$HOME/.cache}/eclipse-shell/markdown-writer"
+if [ -d "$mw/.git" ]; then
+	git -C "$mw" fetch -q --tags || say "could not fetch markdown-writer"
+else
+	mkdir -p "$(dirname "$mw")"
+	git clone -q https://github.com/bjthompson805/markdown-writer "$mw" || say "could not fetch markdown-writer"
+fi
+if [ -d "$mw/.git" ]; then
+	tag=$(git -C "$mw" tag --sort=-v:refname | head -1)
+	if [ "$(cat "$mw/.eclipse-installed" 2>/dev/null)" = "$tag" ] && [ -x "$HOME/.local/bin/markdown-writer" ]; then
+		:
+	elif say "building markdown-writer $tag" &&
+		git -C "$mw" -c advice.detachedHead=false checkout -q "$tag" &&
+		(cd "$mw" && cargo build -q --release --locked); then
+		install -m 755 "$mw/target/release/markdown-writer" "$HOME/.local/bin/markdown-writer"
+		mkdir -p "$HOME/.local/share/icons/hicolor/256x256/apps"
+		install -m 644 "$mw/assets/icons/256x256/markdown-writer.png" "$HOME/.local/share/icons/hicolor/256x256/apps/markdown-writer.png"
+		sed "s|^Exec=markdown-writer|Exec=$HOME/.local/bin/markdown-writer|" \
+			"$mw/assets/markdown-writer.desktop" >"$apps/markdown-writer.desktop"
+		printf '%s\n' "$tag" >"$mw/.eclipse-installed"
+	else
+		say "could not build markdown-writer $tag"
+	fi
+fi
 
 # ---- ~/.local/bin on the user's PATH -----------------------------------------
 
@@ -301,6 +331,43 @@ EOF
 		sed -i '' -E "s/($stock_bright)/-- \\1/" "$hypr/hyprland.lua"
 		printf '\n-- eclipse-shell brightness keys (added by its install.sh)\nrequire("eclipse_brightness")\n' >>"$hypr/hyprland.lua"
 		say "bound the brightness keys to the shell (~/.config/hypr/eclipse_brightness.lua)"
+	fi
+fi
+
+# ---- app keys ----------------------------------------------------------------
+
+# Super+Alt+C opens KCalc and Super+Alt+N markdown-writer (Alt is Option on
+# a Mac keyboard), both floating and centred. Written once, for a Lua config,
+# and only when nothing in it binds either key already.
+appkeys="$hypr/eclipse_apps.lua"
+if [ -f "$hypr/hyprland.lua" ] && [ ! -f "$appkeys" ]; then
+	if grep -rqsE --include='*.lua' --exclude='*.bak*' --exclude='*.pre-*' '^[^-]*hl\.bind\(("SUPER \+ ALT|mod \.\. " \+ ALT|mainMod \.\. " \+ ALT) \+ [CN]"' "$hypr"; then
+		say "Super+Alt+C or Super+Alt+N is bound in your Hyprland config already; app keys not added"
+	else
+		cat >"$appkeys" <<EOF
+-- Apps. Written by eclipse-shell's install.sh; edit freely.
+hl.bind("SUPER + ALT + C", hl.dsp.exec_cmd("kcalc"))                               -- calculator (KCalc)
+hl.bind("SUPER + ALT + N", hl.dsp.exec_cmd("$HOME/.local/bin/markdown-writer"))  -- notepad (markdown-writer)
+
+hl.window_rule({
+    name   = "float-kcalc",
+    match  = { class = "org.kde.kcalc" },
+    float  = true,
+    size   = { 340, 460 },
+    center = true,
+})
+
+hl.window_rule({
+    name   = "float-markdown-writer",
+    match  = { class = "markdown-writer" },
+    float  = true,
+    size   = { 700, 500 },
+    center = true,
+})
+EOF
+		cp -p "$hypr/hyprland.lua" "$hypr/hyprland.lua.pre-appkeys"
+		printf '\n-- eclipse-shell app keys (added by its install.sh)\nrequire("eclipse_apps")\n' >>"$hypr/hyprland.lua"
+		say "bound Super+Alt+C to KCalc and Super+Alt+N to markdown-writer (~/.config/hypr/eclipse_apps.lua)"
 	fi
 fi
 

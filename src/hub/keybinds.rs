@@ -1,7 +1,7 @@
 //! The keybind legend, read from the Hyprland Lua config: every `hl.bind`
 //! in `hyprland.lua` (a stock config keeps its binds there),
-//! `modules/binds.lua`, the `eclipse_shell.lua` install.sh writes, then
-//! `user.lua`. A comment after a blank line
+//! `modules/binds.lua`, the `eclipse_shell.lua` and `eclipse_apps.lua`
+//! install.sh writes, then `user.lua`. A comment after a blank line
 //! heads a group; a bind's trailing comment says what it does, and without
 //! one its command stands in.
 
@@ -25,6 +25,7 @@ pub fn load() -> Vec<Group> {
     let mut groups = read(&hypr.join("hyprland.lua"), "Hyprland");
     groups.extend(read(&hypr.join("modules").join("binds.lua"), "Keybinds"));
     groups.extend(read(&hypr.join("eclipse_shell.lua"), "Eclipse Shell"));
+    groups.extend(read(&hypr.join("eclipse_apps.lua"), "Apps"));
     groups.extend(read(&hypr.join("user.lua"), "Your own"));
     groups.retain(|g| !g.binds.is_empty());
     groups
@@ -284,6 +285,26 @@ hl.bind("XF86AudioMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ to
         assert_eq!((binds[1].keys.join("+"), binds[1].what.as_str()), ("Super+C".to_owned(), "window close"));
         assert_eq!((binds[2].keys.join("+"), binds[2].what.as_str()), ("Super+Alt+W".to_owned(), "eclipse-shell wallpaper-next"));
         assert_eq!(binds[3].what, "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle");
+    }
+
+    #[test]
+    fn app_keys() {
+        // As install.sh writes eclipse_apps.lua.
+        let text = r#"-- Apps. Written by eclipse-shell's install.sh; edit freely.
+hl.bind("SUPER + ALT + C", hl.dsp.exec_cmd("kcalc"))                               -- calculator (KCalc)
+hl.bind("SUPER + ALT + N", hl.dsp.exec_cmd("/home/me/.local/bin/markdown-writer"))  -- notepad (markdown-writer)
+
+hl.window_rule({
+    name   = "float-kcalc",
+    match  = { class = "org.kde.kcalc" },
+})
+"#;
+        let mut groups = parse(text, "Apps");
+        groups.retain(|g| !g.binds.is_empty());
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].title, "Apps");
+        let binds: Vec<(String, &str)> = groups[0].binds.iter().map(|b| (b.keys.join("+"), b.what.as_str())).collect();
+        assert_eq!(binds, [("Super+Alt+C".to_owned(), "Calculator (KCalc)"), ("Super+Alt+N".to_owned(), "Notepad (markdown-writer)")]);
     }
 
     #[test]
