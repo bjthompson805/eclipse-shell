@@ -117,7 +117,27 @@ fn body(s: f64, stats: &Stats) -> gtk::Box {
         column.append(&metric(s, "Memory", &format!("{mem}%"), &stats.mem_history, 100.0, mem > 90));
     }
     if let Some(temp) = stats.temp {
-        column.append(&metric(s, "Temp", &format!("{temp}\u{b0}C"), &stats.temp_history, 100.0, temp > 80));
+        // On an Apple SMC: which board sensor the reading is, whether the
+        // firmware throttles, and every sensor it has, the die's last.
+        let label = match stats.sensors.first() {
+            Some((name, _)) => format!("Temp \u{b7} {name}"),
+            None => "Temp".to_owned(),
+        };
+        column.append(&metric(s, &label, &format!("{temp}\u{b0}C"), &stats.temp_history, 100.0, stats.temp_warn));
+        if let Some(level) = stats.thermal_pressure {
+            let state = if level > 0 { format!("Throttling (thermal pressure {level})") } else { "Not throttling".to_owned() };
+            let note = TextStyle::new(9.0 * s, pango::Weight::Medium, if level > 0 { theme::palette().accent_lit } else { DIM }).label(&state);
+            note.set_xalign(0.0);
+            column.append(&note);
+        }
+        if stats.sensors.len() > 1 {
+            let grid = gtk::Grid::builder().column_spacing(px(GAP)).row_spacing(px(8.0)).column_homogeneous(true).build();
+            for (i, (name, t)) in stats.sensors.iter().enumerate() {
+                let hot = *t > 80;
+                grid.attach(&cell(s, &name.to_uppercase(), &format!("{t}\u{b0}C"), f64::from(*t) / 100.0, hot, 7.5), (i % 3) as i32, (i / 3) as i32, 1, 1);
+            }
+            column.append(&grid);
+        }
     }
     if let Some(disk) = &stats.disk {
         let section = gtk::Box::new(gtk::Orientation::Vertical, px(6.0));

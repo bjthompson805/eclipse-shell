@@ -29,12 +29,26 @@ const SYSCTLS: &[&str] = &[
     "kstat.zfs.misc.arcstats.size",
     "dev.cpu.0.temperature",
     "hw.acpi.thermal.tz0.temperature",
+    "dev.apple_smc.0.thermal_pressure",
+    "dev.apple_smc.0.temperature.battery",
+    "dev.apple_smc.0.temperature.nand",
+    "dev.apple_smc.0.temperature.charger",
+    "dev.apple_smc.0.temperature.wifi",
+    "dev.apple_smc.0.temperature.ambient",
     "sys.device.drmn0.gpu_busy_percent",
     "sys.device.drmn0.vcn_busy_percent",
     "dev.apple_agx.0.busy_ns",
     "dev.apple_agx.0.render_busy_ns",
     "dev.apple_agx.0.compute_busy_ns",
 ];
+/// An Apple SMC's sensors off the SoC, as (sysctl name, label). A die there
+/// reaches its limit within seconds of a full load and stays there, so the
+/// readout shows the first of these the machine has instead: they warm with
+/// the chassis, over minutes.
+const APPLE_BOARD_TEMPS: [(&str, &str); 5] =
+    [("battery", "Battery"), ("nand", "NAND"), ("charger", "Charger"), ("wifi", "Wi-Fi"), ("ambient", "Ambient")];
+/// What a reading above this means, where nothing better says: running hot.
+const HOT_C: u32 = 80;
 /// agxdrm's busy counters: the whole GPU, renders, compute.
 const AGX_BUSY: [&str; 3] = ["dev.apple_agx.0.busy_ns", "dev.apple_agx.0.render_busy_ns", "dev.apple_agx.0.compute_busy_ns"];
 
@@ -50,7 +64,18 @@ pub struct Stats {
     pub cpu: Option<u32>,
     pub cores: Vec<u32>,
     pub mem: Option<u32>,
+    /// °C: on an Apple SMC a board sensor (see [`APPLE_BOARD_TEMPS`]),
+    /// elsewhere the CPU's.
     pub temp: Option<u32>,
+    /// Whether the temperature readout warns: on an Apple SMC when its
+    /// firmware's thermal pressure is up (it throttles), elsewhere past
+    /// [`HOT_C`].
+    pub temp_warn: bool,
+    /// An Apple SMC's thermal pressure level: 0 while nominal, higher as the
+    /// firmware holds the SoC back.
+    pub thermal_pressure: Option<i32>,
+    /// Every temperature an Apple SMC gives, (label, °C), the CPU die last.
+    pub sensors: Vec<(&'static str, u32)>,
     pub gpu: Option<u32>,
     /// The video engine's load, alongside the GPU's.
     pub video: Option<u32>,
@@ -175,10 +200,23 @@ fn apply_sysctls(s: &mut Stats, text: &str, prev_times: &mut Vec<u64>, prev_gpu:
     };
 
     // Temperatures read like "39.1C".
-    s.temp = ["dev.cpu.0.temperature", "hw.acpi.thermal.tz0.temperature"]
+    let celsius = |key: &str| values.get(key).and_then(|v| v.trim_end_matches('C').parse::<f64>().ok()).map(|t| t.round().max(0.0) as u32);
+    let die = celsius("dev.cpu.0.temperature").or_else(|| celsius("hw.acpi.thermal.tz0.temperature"));
+    s.thermal_pressure = values.get("dev.apple_smc.0.thermal_pressure").and_then(|v| v.parse().ok());
+    s.sensors = APPLE_BOARD_TEMPS
         .iter()
-        .find_map(|k| values.get(k).and_then(|v| v.trim_end_matches('C').parse::<f64>().ok()))
-        .map(|t| t.round().max(0.0) as u32);
+        .filter_map(|(name, label)| Some((*label, celsius(&format!("dev.apple_smc.0.temperature.{name}"))?)))
+        .collect();
+    if !s.sensors.is_empty() {
+        s.temp = s.sensors.first().map(|(_, t)| *t);
+        s.sensors.extend(die.map(|t| ("CPU die", t)));
+    } else {
+        s.temp = die;
+    }
+    s.temp_warn = match s.thermal_pressure {
+        Some(level) => level > 0,
+        None => s.temp.is_some_and(|t| t > HOT_C),
+    };
     s.gpu = num("sys.device.drmn0.gpu_busy_percent").map(|g| g.clamp(0.0, 100.0) as u32);
     s.video = num("sys.device.drmn0.vcn_busy_percent").map(|g| g.clamp(0.0, 100.0) as u32);
     // The Apple GPU (agxdrm) counts busy nanoseconds instead, overall and
@@ -250,4 +288,47 @@ async fn run(argv: &[&str]) -> Option<String> {
     let process = gio::Subprocess::newv(&argv, gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE).ok()?;
     let (stdout, _) = process.communicate_utf8_future(None).await.ok()?;
     stdout.map(String::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn apply(text: &str) -> Stats {
+        let mut s = Stats::default();
+        apply_sysctls(&mut s, text, &mut Vec::new(), &mut None);
+        s
+    }
+
+    #[test]
+    fn apple_shows_a_board_sensor_and_warns_by_pressure() {
+        // A full load on a cool machine: the die at its limit, the firmware calm.
+        let s = apply(
+            "dev.cpu.0.temperature: 95.2C\ndev.apple_smc.0.thermal_pressure: 0\n\
+             dev.apple_smc.0.temperature.battery: 31.4C\ndev.apple_smc.0.temperature.ambient: 27.0C\n",
+        );
+        assert_eq!(s.temp, Some(31));
+        assert!(!s.temp_warn);
+        assert_eq!(s.sensors, [("Battery", 31), ("Ambient", 27), ("CPU die", 95)]);
+
+        // Throttling while the board is still cool: it warns all the same.
+        let s = apply("dev.cpu.0.temperature: 99.0C\ndev.apple_smc.0.thermal_pressure: 2\ndev.apple_smc.0.temperature.battery: 38.0C\n");
+        assert_eq!((s.temp, s.temp_warn, s.thermal_pressure), (Some(38), true, Some(2)));
+    }
+
+    #[test]
+    fn apple_without_board_sensors_keeps_the_die() {
+        // A kernel from before the board sensors: as before.
+        let s = apply("dev.cpu.0.temperature: 95.2C\n");
+        assert_eq!((s.temp, s.temp_warn, s.thermal_pressure), (Some(95), true, None));
+        assert!(s.sensors.is_empty());
+    }
+
+    #[test]
+    fn x86_unchanged() {
+        let s = apply("dev.cpu.0.temperature: 62.0C\n");
+        assert_eq!((s.temp, s.temp_warn), (Some(62), false));
+        let s = apply("hw.acpi.thermal.tz0.temperature: 81.0C\n");
+        assert_eq!((s.temp, s.temp_warn), (Some(81), true));
+    }
 }
