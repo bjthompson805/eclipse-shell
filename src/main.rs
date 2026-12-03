@@ -522,6 +522,21 @@ fn main() -> glib::ExitCode {
                     }
                 }
             }
+            // The brightness keys: `brightness up|down` steps the panel and shows the OSD.
+            Some("brightness") => {
+                let up = match args.get(2).and_then(|a| a.to_str()) {
+                    Some("up") => Some(true),
+                    Some("down") => Some(false),
+                    _ => None,
+                };
+                if let (Some(up), Some(surfaces)) = (up, surfaces.get()) {
+                    let osd = surfaces.osd.clone();
+                    glib::spawn_future_local(async move {
+                        display_popout::step_brightness(up).await;
+                        osd.level(false);
+                    });
+                }
+            }
             Some("lock-keys") => {
                 if let Some(surfaces) = surfaces.get() {
                     surfaces.osd.lock_key(args.get(2).and_then(|a| a.to_str()) != Some("num"));

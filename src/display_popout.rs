@@ -114,17 +114,62 @@ pub fn restore() {
     }
 }
 
+/// The panel's backlight device. backlight(8) defaults to backlight0, which
+/// may be another kind (the M5 MacBook's keyboard backlight attaches before
+/// the panel's), so pick the first one whose hardware type is Panel. Only
+/// a find is kept: a driver that attaches later is still picked up.
+pub fn panel_device() -> Option<String> {
+    static FOUND: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    if let Some(dev) = FOUND.get() {
+        return Some(dev.clone());
+    }
+    let mut devices: Vec<PathBuf> = std::fs::read_dir("/dev/backlight")
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("backlight")))
+        .collect();
+    devices.sort();
+    let dev = devices.into_iter().find(|dev| {
+        std::process::Command::new("backlight")
+            .arg("-f")
+            .arg(dev)
+            .arg("-i")
+            .stderr(std::process::Stdio::null())
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("type: Panel"))
+    })?;
+    let dev = dev.to_str()?.to_owned();
+    Some(FOUND.get_or_init(|| dev).clone())
+}
+
 pub async fn read_brightness() -> Option<f64> {
-    let process = gio::Subprocess::newv(&["backlight".as_ref(), "-q".as_ref()], gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE).ok()?;
+    let dev = panel_device()?;
+    let process = gio::Subprocess::newv(&["backlight", "-f", &dev, "-q"].map(std::ffi::OsStr::new), gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE).ok()?;
     let (stdout, _) = process.communicate_utf8_future(None).await.ok()?;
     let percent: f64 = stdout?.trim().parse().ok()?;
     Some(percent / 100.0)
 }
 
-pub fn set_brightness(value: f64) {
+fn spawn_set(value: f64) -> Option<gio::Subprocess> {
+    let dev = panel_device()?;
     let percent = (value * 100.0).round().to_string();
-    if let Ok(p) = gio::Subprocess::newv(&["backlight".as_ref(), percent.as_ref()], gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE) {
+    gio::Subprocess::newv(&["backlight", "-f", &dev, &percent].map(std::ffi::OsStr::new), gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE).ok()
+}
+
+pub fn set_brightness(value: f64) {
+    if let Some(p) = spawn_set(value) {
         p.wait_async(gio::Cancellable::NONE, |_| {});
+    }
+}
+
+/// The brightness keys: one 5% step, never below MIN_BRIGHTNESS. Returns
+/// once the new level is set, so it can be read back for the OSD.
+pub async fn step_brightness(up: bool) {
+    let Some(value) = read_brightness().await else { return };
+    let value = (value + if up { 0.05 } else { -0.05 }).clamp(MIN_BRIGHTNESS, 1.0);
+    if let Some(p) = spawn_set(value) {
+        let _ = p.wait_future().await;
     }
 }
 

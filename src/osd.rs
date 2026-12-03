@@ -221,7 +221,10 @@ fn lock_keys() -> Option<(bool, bool)> {
 
 /// The default sink's volume and mute, or the backlight (never muted), 0..1.
 async fn read_level(volume: bool) -> Option<(f64, bool)> {
-    let argv: &[&str] = if volume { &["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"] } else { &["backlight", "-q"] };
+    if !volume {
+        return Some((crate::display_popout::read_brightness().await?, false));
+    }
+    let argv: &[&str] = &["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"];
     let argv: Vec<&std::ffi::OsStr> = argv.iter().map(std::ffi::OsStr::new).collect();
     let process = gio::Subprocess::newv(&argv, gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE).ok()?;
     let (stdout, _) = process.communicate_utf8_future(None).await.ok()?;

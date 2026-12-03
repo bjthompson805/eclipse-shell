@@ -21,7 +21,7 @@ use crate::theme::{self, Rgba, TextStyle, FAINT, FLAME, SUBTLE};
 const POLL: Duration = Duration::from_secs(2);
 const READ: &str = r#"
 printf 'vol=%s\n' "$(timeout 2 wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null)"
-printf 'bright=%s\n' "$(timeout 2 backlight -q 2>/dev/null)"
+printf 'bright=%s\n' "$(timeout 2 backlight -f '@PANEL@' -q 2>/dev/null)"
 printf 'route=%s\n' "$(timeout 2 route -n get default 2>/dev/null | awk '/interface:/{print $2}')"
 w=$(ifconfig -l | tr ' ' '\n' | grep '^wlan' | head -1)
 if [ -n "$w" ]; then
@@ -189,7 +189,8 @@ pub fn status(s: f64, actions: &super::Actions) -> gtk::Box {
         let (reading, paint) = (reading.clone(), paint.clone());
         async move {
             while owner.upgrade().is_some() {
-                if let Some(text) = run(READ).await {
+                let script = READ.replace("@PANEL@", &crate::display_popout::panel_device().unwrap_or_default());
+                if let Some(text) = run(&script).await {
                     *reading.borrow_mut() = parse(&text);
                     paint();
                     warn_battery(reading.borrow().battery);
@@ -215,7 +216,8 @@ pub fn status(s: f64, actions: &super::Actions) -> gtk::Box {
         let level = actions.level.clone();
         move |up| {
             let (refresh, level) = (refresh.clone(), level.clone());
-            let step = format!("backlight {} 3", if up { "incr" } else { "decr" });
+            let Some(dev) = crate::display_popout::panel_device() else { return };
+            let step = format!("backlight -f '{dev}' {} 3", if up { "incr" } else { "decr" });
             then(step, move || {
                 level(false);
                 let _ = refresh.try_send(());

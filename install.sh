@@ -171,6 +171,13 @@ if ! grep -q pam_ck_connector /etc/pam.d/login; then
 	printf 'session\t\toptional\t/usr/local/lib/pam_ck_connector.so\n' >>/etc/pam.d/login
 	echo "  added a ConsoleKit session to console logins (/etc/pam.d/login)"
 fi
+
+# The backlight: /dev/backlight is root:video 0660, and the brightness slider
+# and keys run backlight(8) as the user. Applies from the next login.
+if ! id -Gn "$user" | tr ' ' '\n' | grep -qx video; then
+	pw groupmod video -m "$user"
+	echo "  added $user to the video group (screen brightness); log out and back in for it to apply"
+fi
 ROOT
 fi
 
@@ -269,6 +276,31 @@ EOF
 		cp -p "$hypr/hyprland.lua" "$hypr/hyprland.lua.pre-capture"
 		printf '\n-- eclipse-shell screenshot keys (added by its install.sh)\nrequire("eclipse_capture")\n' >>"$hypr/hyprland.lua"
 		say "bound Print and Shift+Print to the screenshot tool (~/.config/hypr/eclipse_capture.lua)"
+	fi
+fi
+
+# ---- brightness keys ---------------------------------------------------------
+
+# XF86MonBrightnessUp/Down (Fn+F2/F1 on a Mac). Hyprland's stock config runs
+# brightnessctl for them, which is Linux-only; those binds are commented out
+# and eclipse_brightness.lua sends the keys to the shell, which steps the
+# panel through backlight(8) and shows the OSD. Written once, and only when
+# nothing but brightnessctl binds the keys: a bind of the user's own is kept.
+bright="$hypr/eclipse_brightness.lua"
+stock_bright='^hl\.bind\("XF86MonBrightness(Up|Down)".*brightnessctl'
+if [ -f "$hypr/hyprland.lua" ] && [ ! -f "$bright" ]; then
+	if grep -rhsE --include='*.lua' --exclude='*.bak*' --exclude='*.pre-*' '^[^-]*hl\.bind\("XF86MonBrightness(Up|Down)"' "$hypr" | grep -vqE "$stock_bright"; then
+		say "the brightness keys are bound in your Hyprland config already; left as they are (run $bin brightness up|down)"
+	else
+		cat >"$bright" <<EOF
+-- eclipse-shell brightness keys. Written by install.sh; edit freely.
+hl.bind("XF86MonBrightnessUp",   hl.dsp.exec_cmd("$bin brightness up"),   { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("$bin brightness down"), { locked = true, repeating = true })
+EOF
+		cp -p "$hypr/hyprland.lua" "$hypr/hyprland.lua.pre-brightness"
+		sed -i '' -E "s/($stock_bright)/-- \\1/" "$hypr/hyprland.lua"
+		printf '\n-- eclipse-shell brightness keys (added by its install.sh)\nrequire("eclipse_brightness")\n' >>"$hypr/hyprland.lua"
+		say "bound the brightness keys to the shell (~/.config/hypr/eclipse_brightness.lua)"
 	fi
 fi
 
