@@ -62,12 +62,35 @@ pub enum Kind {
     Live,
 }
 
+/// Wallhaven's three ways in: a top list, the newest, or a search of it all.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Browse {
+    Top,
+    Latest,
+    Search,
+}
+
+impl Browse {
+    pub const ALL: [Browse; 3] = [Browse::Top, Browse::Latest, Browse::Search];
+    pub const NAMES: [&str; 3] = ["Top", "Latest", "Search"];
+}
+
+/// The periods a wallhaven top list covers: (name, wallhaven's topRange).
+pub const TOP_RANGES: &[(&str, &str)] = &[("Day", "1d"), ("3 days", "3d"), ("Week", "1w"), ("Month", "1M"), ("3 months", "3M"), ("6 months", "6M"), ("Year", "1y")];
+pub const DEFAULT_RANGE: usize = 3;
+/// The orders a wallhaven search can take: (name, wallhaven's sorting).
+pub const SEARCH_SORTS: &[(&str, &str)] = &[("Relevance", "relevance"), ("Newest", "date_added"), ("Most viewed", "views"), ("Favorites", "favorites")];
+
 #[derive(Clone)]
 pub struct Query {
     pub text: String,
     pub page: u32,
-    /// Wallhaven: the month's top list rather than the latest.
-    pub top: bool,
+    /// Wallhaven: top list, latest, or search; the text counts only in a search.
+    pub browse: Browse,
+    /// Wallhaven: the top list's period, into TOP_RANGES.
+    pub range: usize,
+    /// Wallhaven: a search's order, into SEARCH_SORTS.
+    pub sort: usize,
     /// Wallhaven: only the screen's aspect ratio.
     pub fit: Option<(i32, i32)>,
     /// Library: which kind.
@@ -113,6 +136,16 @@ impl Item {
             Source::Library => "",
         };
         dir.join(format!("{prefix}-{}.{ext}", self.id))
+    }
+
+    /// A link to the wallpaper, for the clipboard: its page where the site
+    /// has one (wallhaven; MoeWalls, whose direct clip is only a preview
+    /// loop), else the 4K clip (MotionBGs). None for the library.
+    pub fn link(&self) -> Option<String> {
+        match self.source {
+            Source::Library => None,
+            _ => self.page.clone().or_else(|| Some(self.download.clone())),
+        }
     }
 
     /// Already in the library.
@@ -164,9 +197,18 @@ pub fn search(source: Source, query: &Query) -> Result<Vec<Item>, String> {
 
 fn wallhaven(query: &Query) -> Result<Vec<Item>, String> {
     let mut url = format!("{WALLHAVEN}/search?page={}&purity=100", query.page);
-    url += if query.top { "&sorting=toplist&topRange=1M" } else { "&sorting=date_added" };
-    if !query.text.is_empty() {
-        url += &format!("&q={}", encode(&query.text));
+    match query.browse {
+        Browse::Top => url += &format!("&sorting=toplist&topRange={}", TOP_RANGES.get(query.range).map_or("1M", |r| r.1)),
+        Browse::Latest => url += "&sorting=date_added",
+        // All of wallhaven. Relevance first by default: it matches loosely
+        // ("anime" also finds pictures tagged "animals"), and the other
+        // orders bring those up as readily as close matches.
+        Browse::Search => {
+            url += &format!("&sorting={}", SEARCH_SORTS.get(query.sort).map_or("relevance", |s| s.1));
+            if !query.text.is_empty() {
+                url += &format!("&q={}", encode(&query.text));
+            }
+        }
     }
     if let Some((w, h)) = query.fit {
         let screen = f64::from(w) / f64::from(h.max(1));
@@ -197,15 +239,15 @@ fn wallhaven(query: &Query) -> Result<Vec<Item>, String> {
 }
 
 /// Every substring of `html` starting with `start` up to (not including) the
-/// first of `stops`.
+/// first of `stops` after it. `start` may itself hold a stop, as `src="` does.
 fn spans<'a>(html: &'a str, start: &str, stops: &[char]) -> Vec<&'a str> {
     let mut out = Vec::new();
     let mut rest = html;
     while let Some(at) = rest.find(start) {
         let tail = &rest[at..];
-        let end = tail.find(|c| stops.contains(&c)).unwrap_or(tail.len());
+        let end = tail[start.len()..].find(|c| stops.contains(&c)).map_or(tail.len(), |e| e + start.len());
         out.push(&tail[..end]);
-        rest = &tail[end.max(start.len())..];
+        rest = &tail[end..];
     }
     out
 }
@@ -218,13 +260,18 @@ fn between<'a>(text: &'a str, before: &str, after: &str) -> Option<&'a str> {
 }
 
 fn motionbgs(query: &Query) -> Result<Vec<Item>, String> {
-    let path = if query.text.is_empty() {
-        if query.page > 1 { format!("/{}/", query.page) } else { "/".to_owned() }
+    let searching = !query.text.is_empty();
+    let path = if searching {
+        // The site's search, which gives every match on one page (a tag URL
+        // only works for an exact tag, and 404s for anything else).
+        if query.page > 1 {
+            return Ok(Vec::new());
+        }
+        format!("/search?q={}", encode(query.text.trim()))
+    } else if query.page > 1 {
+        format!("/{}/", query.page)
     } else {
-        // Tags are lowercase with dashes; pages only as a trailing path.
-        let tag = query.text.trim().to_lowercase().replace(' ', "-");
-        let tag = encode(&tag);
-        if query.page > 1 { format!("/tag:{tag}/{}/", query.page) } else { format!("/tag:{tag}/") }
+        "/".to_owned()
     };
     let html = curl(&format!("{MOTIONBGS}{path}"), Some("https://motionbgs.com/"))?;
     let mut seen = std::collections::HashSet::new();
@@ -257,7 +304,8 @@ fn motionbgs(query: &Query) -> Result<Vec<Item>, String> {
             live: true,
             local: None,
         });
-        if items.len() >= 24 {
+        // A browsing page's rest is the sidebar; a search's are all matches.
+        if !searching && items.len() >= 24 {
             break;
         }
     }
@@ -441,6 +489,8 @@ mod tests {
     fn finds_spans_and_betweens() {
         let html = r#"<img src="/i/c/546x308/media/1/a-b.3840x2160.jpg"> x /i/c/80x40/media/2/c.jpg'"#;
         assert_eq!(spans(html, "/i/c/", &['"', '\'']), vec!["/i/c/546x308/media/1/a-b.3840x2160.jpg", "/i/c/80x40/media/2/c.jpg"]);
+        // A start holding a stop runs on to the next stop after it.
+        assert_eq!(spans(r#"<img src="a.jpg"> <img src="b.jpg">"#, "src=\"", &['"']), vec!["src=\"a.jpg", "src=\"b.jpg"]);
         assert_eq!(between(r#"<a title="Hi there" class="g1-frame""#, "<a title=\"", "\" class"), Some("Hi there"));
     }
 

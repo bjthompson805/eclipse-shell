@@ -20,7 +20,6 @@ mod icons;
 mod toolbar;
 
 use std::cell::{Cell, RefCell};
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
@@ -1188,23 +1187,10 @@ fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::write(path, bytes)
 }
 
-/// Puts `bytes` on the clipboard through wl-copy, in a process group of its
-/// own so nothing that ends here takes it down: wl-copy forks a server that
-/// must live until a paste.
+/// Puts `bytes` on the clipboard, or says why not.
 fn clipboard(bytes: &[u8], mime: &str) {
-    use std::os::unix::process::CommandExt;
-    let child = Command::new("wl-copy").args(["--type", mime]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn();
-    match child {
-        Ok(mut child) => {
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(bytes);
-            }
-            // The foreground wl-copy exits once its server has the data.
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-        }
-        Err(e) => notify("Copy failed", &format!("Couldn't run wl-copy: {e}")),
+    if let Err(e) = crate::clipboard::put(bytes, mime) {
+        notify("Copy failed", &format!("Couldn't run wl-copy: {e}"));
     }
 }
 

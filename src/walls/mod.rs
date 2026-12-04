@@ -27,7 +27,7 @@ use gtk4 as gtk;
 
 use crate::theme::{self, TextStyle, BRIGHT, CREAM, DIM, FAINT, HAIR};
 use crate::{config, hyprland, mark, popout, wallpaper};
-use sources::{Item, Kind, Query, Source};
+use sources::{Browse, Item, Kind, Query, Source};
 use video::Player;
 
 const APP_ID: &str = "io.github.bjthompson805.EclipseWalls";
@@ -111,7 +111,8 @@ impl Walls {
         });
 
         let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, px(12.0));
+        // Rows: the controls, then (wallhaven's Top and Search) their options.
+        let toolbar = gtk::Box::new(gtk::Orientation::Vertical, px(10.0));
         let grid = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             .homogeneous(true)
@@ -134,7 +135,7 @@ impl Walls {
             window,
             s,
             source: Cell::new(Source::Wallhaven),
-            query: RefCell::new(Query { text: String::new(), page: 1, top: true, fit: Some((sw, sh)), kind: Kind::All }),
+            query: RefCell::new(Query { text: String::new(), page: 1, browse: Browse::Top, range: sources::DEFAULT_RANGE, sort: 0, fit: None, kind: Kind::All }),
             items: RefCell::default(),
             selected: Cell::new(None),
             generation: Cell::new(0),
@@ -268,50 +269,31 @@ impl Walls {
 
     fn show_toolbar(self: &Rc<Self>) {
         let s = self.s;
+        let px = |v: f64| (v * s).round() as i32;
         while let Some(c) = self.toolbar.first_child() {
             self.toolbar.remove(&c);
         }
-        let source = self.source.get();
-        let placeholder = match source {
-            Source::Wallhaven => "Search wallhaven (Enter)",
-            Source::MotionBgs => "A tag, like anime or nature (Enter)",
-            Source::MoeWalls => "Search MoeWalls (Enter)",
-            Source::Library => "Filter by name",
-        };
-        let (field, text) = ui::field(s, "search", placeholder);
-        text.set_text(&self.query.borrow().text);
-        let walls = Rc::downgrade(self);
-        if source.remote() {
-            text.connect_activate(move |t| {
-                if let Some(w) = walls.upgrade() {
-                    w.query.borrow_mut().text = t.text().trim().to_owned();
-                    w.search();
-                }
-            });
-        } else {
-            text.connect_changed(move |t| {
-                if let Some(w) = walls.upgrade() {
-                    w.query.borrow_mut().text = t.text().trim().to_owned();
-                    w.search();
-                }
-            });
-        }
-        self.toolbar.append(&field);
-        match source {
+        let query = self.query.borrow().clone();
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, px(12.0));
+        self.toolbar.append(&row);
+        match self.source.get() {
             Source::Wallhaven => {
-                let query = self.query.borrow().clone();
                 let walls = Rc::downgrade(self);
-                self.toolbar.append(&ui::segmented(s, &["Top month", "Latest"], usize::from(!query.top), move |i| {
+                let chosen = Browse::ALL.iter().position(|&b| b == query.browse).unwrap_or(0);
+                let modes = ui::segmented(s, &Browse::NAMES, chosen, move |i| {
                     if let Some(w) = walls.upgrade() {
-                        w.query.borrow_mut().top = i == 0;
+                        w.query.borrow_mut().browse = Browse::ALL[i];
                         w.show_toolbar();
                         w.search();
                     }
-                }));
+                });
+                modes.set_valign(gtk::Align::Center);
+                modes.set_hexpand(true);
+                row.append(&modes);
                 let walls = Rc::downgrade(self);
                 let screen = self.screen;
                 let fit = query.fit.is_some();
-                let toggle = gtk::Box::new(gtk::Orientation::Horizontal, (6.0 * s).round() as i32);
+                let toggle = gtk::Box::new(gtk::Orientation::Horizontal, px(6.0));
                 toggle.append(&TextStyle::new(10.0 * s, pango::Weight::Medium, DIM).label("Fit screen"));
                 toggle.append(&popout::switch(s, fit, true, move || {
                     if let Some(w) = walls.upgrade() {
@@ -321,17 +303,55 @@ impl Walls {
                     }
                 }));
                 toggle.set_valign(gtk::Align::Center);
-                self.toolbar.append(&toggle);
+                row.append(&toggle);
+
+                // The chosen mode's options, on rows of their own.
+                let (title, names, chosen): (&str, Vec<&str>, usize) = match query.browse {
+                    Browse::Top => ("Last", sources::TOP_RANGES.iter().map(|r| r.0).collect(), query.range),
+                    Browse::Search => ("Sort by", sources::SEARCH_SORTS.iter().map(|r| r.0).collect(), query.sort),
+                    Browse::Latest => return,
+                };
+                let options = gtk::Box::new(gtk::Orientation::Vertical, px(8.0));
+                if query.browse == Browse::Search {
+                    let text = self.search_field(&options, "Search all of wallhaven (Enter)", false);
+                    // Ready to type on choosing Search.
+                    glib::idle_add_local_once(move || {
+                        text.grab_focus_without_selecting();
+                    });
+                }
+                let line = gtk::Box::new(gtk::Orientation::Horizontal, px(10.0));
+                let label = TextStyle::new(9.5 * s, pango::Weight::Medium, FAINT).mono().tracking(1.0 * s).label(&title.to_uppercase());
+                label.set_valign(gtk::Align::Center);
+                line.append(&label);
+                let walls = Rc::downgrade(self);
+                let browse = query.browse;
+                let chips = ui::chips(s, &names, Some(chosen), move |i| {
+                    let Some(w) = walls.upgrade() else { return };
+                    {
+                        let mut q = w.query.borrow_mut();
+                        let slot = if browse == Browse::Top { &mut q.range } else { &mut q.sort };
+                        if *slot == i {
+                            return;
+                        }
+                        *slot = i;
+                    }
+                    w.show_toolbar();
+                    w.search();
+                });
+                chips.set_hexpand(true);
+                line.append(&chips);
+                options.append(&line);
+                self.toolbar.append(&options);
             }
             Source::Library => {
-                let kind = self.query.borrow().kind;
+                self.search_field(&row, "Filter by name", true);
                 let walls = Rc::downgrade(self);
-                let chosen = match kind {
+                let chosen = match query.kind {
                     Kind::All => 0,
                     Kind::Images => 1,
                     Kind::Live => 2,
                 };
-                self.toolbar.append(&ui::segmented(s, &["All", "Images", "Live"], chosen, move |i| {
+                row.append(&ui::segmented(s, &["All", "Images", "Live"], chosen, move |i| {
                     if let Some(w) = walls.upgrade() {
                         w.query.borrow_mut().kind = [Kind::All, Kind::Images, Kind::Live][i];
                         w.show_toolbar();
@@ -339,8 +359,34 @@ impl Walls {
                     }
                 }));
             }
-            _ => {}
+            Source::MotionBgs => {
+                self.search_field(&row, "Search MotionBGs (Enter)", false);
+            }
+            Source::MoeWalls => {
+                self.search_field(&row, "Search MoeWalls (Enter)", false);
+            }
         }
+    }
+
+    /// A search box on `parent`, holding the query's text: `live` searches as
+    /// it's typed in (the library), else on Enter (the sites).
+    fn search_field(self: &Rc<Self>, parent: &gtk::Box, placeholder: &str, live: bool) -> gtk::Text {
+        let (field, text) = ui::field(self.s, "search", placeholder);
+        text.set_text(&self.query.borrow().text);
+        let walls = Rc::downgrade(self);
+        let run = move |t: &gtk::Text| {
+            if let Some(w) = walls.upgrade() {
+                w.query.borrow_mut().text = t.text().trim().to_owned();
+                w.search();
+            }
+        };
+        if live {
+            text.connect_changed(run);
+        } else {
+            text.connect_activate(run);
+        }
+        parent.append(&field);
+        text
     }
 
     // ── Searching and the grid ──────────────────────────────────────────────
@@ -355,6 +401,15 @@ impl Walls {
             self.grid.remove(&c);
         }
         self.show_side();
+        let query = self.query.borrow().clone();
+        if self.source.get() == Source::Wallhaven && query.browse == Browse::Search && query.text.is_empty() {
+            // Nothing to search for yet; drop any page still on its way.
+            self.generation.set(self.generation.get().wrapping_add(1));
+            self.loading.set(false);
+            self.exhausted.set(true);
+            self.set_status("Type a search, then press Enter");
+            return;
+        }
         self.fetch();
     }
 
@@ -568,9 +623,12 @@ impl Walls {
                         w.download(true);
                     }
                 }));
-                place(ui::button(s, Some("download"), "Download", false, !busy, move || {
-                    if let Some(w) = walls.upgrade() {
-                        w.download(false);
+                place(ui::button(s, Some("download"), "Download", false, !busy, {
+                    let walls = walls.clone();
+                    move || {
+                        if let Some(w) = walls.upgrade() {
+                            w.download(false);
+                        }
                     }
                 }));
             }
@@ -607,12 +665,22 @@ impl Walls {
                     }
                 }));
                 let armed = self.confirm_delete.get();
-                place(ui::button(s, Some("delete"), if armed { "Click again to delete" } else { "Delete" }, false, true, move || {
-                    if let Some(w) = walls.upgrade() {
-                        w.delete(&path);
+                place(ui::button(s, Some("delete"), if armed { "Click again to delete" } else { "Delete" }, false, true, {
+                    let walls = walls.clone();
+                    move || {
+                        if let Some(w) = walls.upgrade() {
+                            w.delete(&path);
+                        }
                     }
                 }));
             }
+        }
+        if let Some(link) = item.link() {
+            place(ui::button(s, Some("link"), "Copy link", false, true, move || {
+                if let Some(w) = walls.upgrade() {
+                    w.copy_link(&link);
+                }
+            }));
         }
         self.side.append(&actions);
     }
@@ -723,6 +791,22 @@ impl Walls {
             }
             Err(e) => self.set_status(&format!("Couldn't reach the shell: {e}")),
         }
+    }
+
+    /// Puts `link` on the clipboard through wl-copy, which keeps serving it
+    /// after this window closes (a GTK clipboard would go with the process).
+    fn copy_link(self: &Rc<Self>, link: &str) {
+        let link = link.to_owned();
+        let walls = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let ready = gio::spawn_blocking(|| crate::deps::ensure("wl-copy", "wl-clipboard")).await.unwrap_or(false);
+            let Some(w) = walls.upgrade() else { return };
+            match ready.then(|| crate::clipboard::put(link.as_bytes(), "text/plain;charset=utf-8")) {
+                Some(Ok(())) => w.set_status(&format!("Copied {link}")),
+                Some(Err(e)) => w.set_status(&format!("Couldn't copy the link: {e}")),
+                None => w.set_status("Couldn't copy the link: wl-copy isn't installed"),
+            }
+        });
     }
 
     fn delete(self: &Rc<Self>, path: &std::path::Path) {

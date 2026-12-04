@@ -75,6 +75,24 @@ fn image_info(preview: &str) -> Option<ImageInfo> {
     Some(ImageInfo { size: format!("{number} {unit}"), format: (*format).to_owned(), dimensions: rest.first().map(|d| d.replace('x', "\u{d7}")).unwrap_or_default() })
 }
 
+/// Puts `bytes` on the clipboard through wl-copy, in a process group of its
+/// own so nothing that ends here takes it down: wl-copy forks a server that
+/// must live until a paste, outliving the app that copied.
+pub fn put(bytes: &[u8], mime: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("wl-copy").args(["--type", mime]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(bytes)?;
+    }
+    // The foreground wl-copy exits once its server has the data.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 /// Puts an entry back on the clipboard.
 pub fn copy(id: &str) {
     run_with_id("cliphist decode | wl-copy", id);
