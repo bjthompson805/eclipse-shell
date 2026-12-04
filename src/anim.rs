@@ -81,13 +81,17 @@ impl Tween {
         self.target
     }
 
-    /// Moves straight to `value` without animating.
+    /// Moves straight to `value` without animating, ending any animation.
+    /// Its frame callback stops at its next frame; the next retarget starts a
+    /// fresh one, so a callback lost with its widget (a surface torn down
+    /// mid-animation) can't leave the tween stuck as running.
     pub fn jump(&mut self, value: f64) {
         self.initialised = true;
         self.value = value;
         self.from = value;
         self.target = value;
         self.started_at = None;
+        self.running = false;
     }
 
     /// Retargets the tween. Returns true when a frame callback needs starting;

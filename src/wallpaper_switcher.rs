@@ -6,12 +6,15 @@
 //! Tab move. A click or Enter sets the wallpaper and closes; Escape or a
 //! click off the card just closes.
 //!
-//! Thumbnails and their colour readings are made on a worker thread and kept
-//! for the session (redone only when a file changes); previews decode at the
-//! preview's size, also off the main thread.
+//! The card opens at once; thumbnails and their colour readings are made on
+//! worker threads, filling in tiles as they land, and kept for the session
+//! (redone only when a file changes). Previews decode at the preview's size,
+//! also off the main thread. Both read from a disk cache of scaled copies
+//! (`wallpaper::decode_scaled_cached`), so a big picture is decoded at full
+//! size once, ever, rather than on every open, without holding it in memory.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -33,6 +36,10 @@ const CROSSFADE_MS: f64 = 180.0;
 const WIDTH: f64 = 660.0;
 const TILE_W: f64 = 132.0;
 const TILE_H: f64 = 82.0;
+/// Space between tiles, drawn inside each tile rather than left between
+/// them, so the pointer always rests on one (no dead strip that would drop
+/// the preview back to the selection mid-scroll).
+const TILE_GAP: f64 = 10.0;
 /// Thumbnail height in device pixels.
 const THUMB_H: i32 = 180;
 /// Hue groups for the filter: (name, centre hue). Grey images go in "Mono".
@@ -47,6 +54,20 @@ struct Entry {
     thumb: Option<cairo::ImageSurface>,
     /// Index into GROUPS, or MONO.
     group: usize,
+    /// Its thumbnail and group are still being made.
+    pending: bool,
+}
+
+impl Entry {
+    /// Listed by name while its thumbnail is made.
+    fn pending(path: PathBuf) -> Self {
+        Self { name: display_name(&path), path, size: None, thumb: None, group: MONO, pending: true }
+    }
+}
+
+fn display_name(path: &Path) -> String {
+    let stem = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if wallpaper::is_default(path) { format!("Hyprland default {}", stem.trim_start_matches("wall")) } else { stem }
 }
 
 /// A thumbnail and its group, made on the worker, keyed by path and mtime.
@@ -61,6 +82,8 @@ pub struct WallpaperSwitcher {
     monitor: RefCell<Option<gdk::Monitor>>,
     /// Session cache: path -> (mtime, entry).
     cache: RefCell<HashMap<PathBuf, (Option<SystemTime>, Entry)>>,
+    /// Thumbnails being made now, so a reopen doesn't start them again.
+    making: RefCell<HashSet<PathBuf>>,
     entries: RefCell<Vec<Entry>>,
     filter: Cell<Option<usize>>,
     /// Index into the filtered list.
@@ -120,6 +143,7 @@ impl WallpaperSwitcher {
             open: Cell::new(false),
             monitor: RefCell::default(),
             cache: RefCell::default(),
+            making: RefCell::default(),
             entries: RefCell::default(),
             filter: Cell::new(None),
             selected: Cell::new(0),
@@ -198,18 +222,19 @@ impl WallpaperSwitcher {
         self.open.set(true);
         self.hovered.set(None);
         self.filter.set(None);
+        // The preview starts afresh: what it showed went with the last card,
+        // and a crossfade cut short there must not hold it on an old picture.
+        *self.shown.borrow_mut() = None;
+        *self.last_shown.borrow_mut() = None;
+        self.crossfade.borrow_mut().jump(1.0);
         self.window.set_monitor(self.monitor.borrow().as_ref());
         let switcher = self.clone();
         glib::spawn_future_local(async move {
-            // What was set (a clip, not its poster), else what awww shows.
-            let current = match wallpaper::recorded() {
-                Some(p) => Some(p),
-                None => wallpaper::current().await.map(PathBuf::from),
-            };
-            switcher.load_entries().await;
+            let current = wallpaper::on_screen().await;
             if !switcher.open.get() {
                 return;
             }
+            let stale = switcher.list_entries();
             *switcher.current.borrow_mut() = current.clone();
             // Start on what's showing.
             let at = current.and_then(|c| switcher.entries.borrow().iter().position(|e| e.path == c)).unwrap_or(0);
@@ -221,6 +246,7 @@ impl WallpaperSwitcher {
             switcher.animate(1.0);
             switcher.show_preview(true);
             switcher.scroll_to_selected();
+            switcher.make_thumbs(stale);
         });
     }
 
@@ -251,44 +277,95 @@ impl WallpaperSwitcher {
         });
     }
 
-    /// Lists the folder, then Hyprland's defaults, and makes any missing or
-    /// stale thumbnails.
-    async fn load_entries(&self) {
+    /// Lists the folder, then Hyprland's defaults, from the session cache.
+    /// Those with no fresh thumbnail are listed as pending and returned.
+    fn list_entries(&self) -> Vec<PathBuf> {
         let mut paths = wallpaper::list();
         paths.extend(wallpaper::defaults());
-        let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-        let stale: Vec<PathBuf> = paths.iter().filter(|p| self.cache.borrow().get(*p).is_none_or(|(t, _)| *t != mtime(p))).cloned().collect();
-        if !stale.is_empty() {
-            let height = (f64::from(THUMB_H) * self.device_scale() / 2.0).max(f64::from(THUMB_H)) as i32;
-            let made: Vec<Made> = gio::spawn_blocking(move || {
-                stale
-                    .into_iter()
-                    .map(|p| {
-                        let thumb = wallpaper::still(&p).and_then(|still| still.to_str().and_then(|s| wallpaper::decode_scaled(s, height)));
-                        let group = thumb.as_ref().and_then(|(d, _, _)| wallpaper::hue(d)).map_or(MONO, nearest_group);
-                        let size = wallpaper::size(&p);
-                        let t = std::fs::metadata(&p).and_then(|m| m.modified()).ok();
-                        (p, t, thumb, group, size)
-                    })
-                    .collect()
-            })
-            .await
-            .unwrap_or_default();
-            let mut cache = self.cache.borrow_mut();
-            for (path, t, thumb, group, size) in made {
-                let stem = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let name = if wallpaper::is_default(&path) { format!("Hyprland default {}", stem.trim_start_matches("wall")) } else { stem };
-                let thumb = thumb.and_then(|(d, w, h)| surface(d, w, h));
-                cache.insert(path.clone(), (t, Entry { path, name, size, thumb, group }));
-            }
-        }
         let cache = self.cache.borrow();
-        *self.entries.borrow_mut() = paths.iter().filter_map(|p| cache.get(p).map(|(_, e)| e.clone())).collect();
+        let mut stale = Vec::new();
+        let entries = paths
+            .into_iter()
+            .map(|p| match cache.get(&p) {
+                Some((t, e)) if *t == mtime(&p) => e.clone(),
+                _ => {
+                    stale.push(p.clone());
+                    Entry::pending(p)
+                }
+            })
+            .collect();
+        *self.entries.borrow_mut() = entries;
+        stale
     }
 
+    fn thumb_height(&self) -> i32 {
+        (f64::from(THUMB_H) * self.device_scale() / 2.0).max(f64::from(THUMB_H)) as i32
+    }
+
+    fn preview_height(&self) -> i32 {
+        (self.preview_size().1 * self.device_scale()).round() as i32
+    }
+
+    /// Makes thumbnails for `paths` on two worker threads, each filling in
+    /// its tile as it lands. Not more: an 8K PNG takes ~130 MB to decode.
+    fn make_thumbs(self: &Rc<Self>, paths: Vec<PathBuf>) {
+        const LANES: usize = 2;
+        let paths: Vec<PathBuf> = paths.into_iter().filter(|p| self.making.borrow_mut().insert(p.clone())).collect();
+        let height = self.thumb_height();
+        for lane in 0..LANES.min(paths.len()) {
+            let mine: Vec<PathBuf> = paths.iter().skip(lane).step_by(LANES).cloned().collect();
+            let switcher = Rc::downgrade(self);
+            glib::spawn_future_local(async move {
+                for path in mine {
+                    let p = path.clone();
+                    let made: Option<Made> = gio::spawn_blocking(move || {
+                        let thumb = wallpaper::still(&p).and_then(|still| wallpaper::decode_scaled_cached(&still, height));
+                        let group = thumb.as_ref().and_then(|(d, _, _)| wallpaper::hue(d)).map_or(MONO, nearest_group);
+                        let size = wallpaper::size(&p);
+                        (p.clone(), mtime(&p), thumb, group, size)
+                    })
+                    .await
+                    .ok();
+                    let Some(sw) = switcher.upgrade() else { return };
+                    sw.making.borrow_mut().remove(&path);
+                    let Some((path, t, thumb, group, size)) = made else { continue };
+                    let entry = Entry { name: display_name(&path), path: path.clone(), size, thumb: thumb.and_then(|(d, w, h)| surface(d, w, h)), group, pending: false };
+                    sw.cache.borrow_mut().insert(path, (t, entry.clone()));
+                    sw.landed(entry);
+                }
+            });
+        }
+    }
+
+    /// A thumbnail is made: it goes in the list, and on the card if it's open.
+    fn landed(self: &Rc<Self>, entry: Entry) {
+        let keep = self.filtered().get(self.selected.get()).map(|e| e.path.clone());
+        let Some(at) = self.entries.borrow().iter().position(|e| e.path == entry.path) else { return };
+        self.entries.borrow_mut()[at] = entry;
+        if !self.open.get() || self.view.borrow().is_none() {
+            return;
+        }
+        self.fill_filters();
+        if self.filter.get().is_some() {
+            // Its colour is known now, so it may join the filtered tiles.
+            let at = keep.and_then(|p| self.filtered().iter().position(|e| e.path == p)).unwrap_or(0);
+            self.selected.set(at);
+            self.hovered.set(None);
+            self.fill_strip();
+        } else {
+            self.redraw_strip();
+        }
+        // Its size for the caption, and its thumbnail as the stand-in.
+        self.show_preview(false);
+        if let Some(view) = self.view.borrow().as_ref() {
+            view.preview.queue_draw();
+        }
+    }
+
+    /// Pending entries show only unfiltered: their colour isn't known yet.
     fn filtered(&self) -> Vec<Entry> {
         let filter = self.filter.get();
-        self.entries.borrow().iter().filter(|e| filter.is_none_or(|g| e.group == g)).cloned().collect()
+        self.entries.borrow().iter().filter(|e| filter.is_none_or(|g| !e.pending && e.group == g)).cloned().collect()
     }
 
     fn step(self: &Rc<Self>, delta: i32) {
@@ -374,7 +451,8 @@ impl WallpaperSwitcher {
         let filters = gtk::Box::new(gtk::Orientation::Horizontal, px(8.0));
         column.append(&filters);
 
-        let strip = gtk::Box::new(gtk::Orientation::Horizontal, px(10.0));
+        // No spacing: each tile carries its share of the gap (TILE_GAP).
+        let strip = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         strip.set_margin_top(px(4.0));
         strip.set_margin_bottom(px(8.0));
         let scroller = gtk::ScrolledWindow::builder().vscrollbar_policy(gtk::PolicyType::Never).hscrollbar_policy(gtk::PolicyType::Automatic).child(&strip).width_request(pw as i32).build();
@@ -423,12 +501,13 @@ impl WallpaperSwitcher {
             }
         });
         filters.append(&all);
-        // Only the groups some wallpaper falls in.
-        let mut groups: Vec<usize> = entries.iter().map(|e| e.group).collect();
+        // Only the groups some wallpaper falls in, once its colour is known.
+        let known: Vec<&Entry> = entries.iter().filter(|e| !e.pending).collect();
+        let mut groups: Vec<usize> = known.iter().map(|e| e.group).collect();
         groups.sort_unstable();
         groups.dedup();
         for group in groups {
-            let n = entries.iter().filter(|e| e.group == group).count();
+            let n = known.iter().filter(|e| e.group == group).count();
             let swatch = swatch(s, group, chosen == Some(group));
             let switcher = Rc::downgrade(self);
             popout::on_click(&swatch, move || {
@@ -471,15 +550,20 @@ impl WallpaperSwitcher {
         while let Some(child) = strip.first_child() {
             strip.remove(&child);
         }
+        let gap = TILE_GAP * s;
         for (i, entry) in self.filtered().into_iter().enumerate() {
-            let tile = gtk::DrawingArea::builder().content_width((TILE_W * s).round() as i32).content_height((TILE_H * s).round() as i32).build();
+            let tile = gtk::DrawingArea::builder().content_width(((TILE_W + TILE_GAP) * s).round() as i32).content_height((TILE_H * s).round() as i32).build();
+            let path = entry.path;
             tile.set_draw_func({
                 let switcher = Rc::downgrade(self);
                 move |_, cr, w, h| {
-                    if let Some(sw) = switcher.upgrade() {
-                        let current = sw.current.borrow().as_ref() == Some(&entry.path);
-                        draw_tile(cr, f64::from(w), f64::from(h), s, &entry, i == sw.selected.get(), sw.hovered.get() == Some(i), current);
-                    }
+                    let Some(sw) = switcher.upgrade() else { return };
+                    // Looked up as it draws, so a thumbnail that lands shows.
+                    let entries = sw.entries.borrow();
+                    let Some(entry) = entries.iter().find(|e| e.path == path) else { return };
+                    let current = sw.current.borrow().as_ref() == Some(&entry.path);
+                    cr.translate(gap / 2.0, 0.0);
+                    draw_tile(cr, f64::from(w) - gap, f64::from(h), s, entry, i == sw.selected.get(), sw.hovered.get() == Some(i), current);
                 }
             });
             let switcher = Rc::downgrade(self);
@@ -487,11 +571,21 @@ impl WallpaperSwitcher {
                 let Some(sw) = switcher.upgrade() else { return };
                 if inside {
                     sw.hovered.set(Some(i));
+                    sw.redraw_strip();
+                    sw.show_preview(false);
                 } else if sw.hovered.get() == Some(i) {
                     sw.hovered.set(None);
+                    // Back to the selection only when the pointer left the
+                    // strip, not when it went straight on to the next tile
+                    // (its enter comes after this leave).
+                    let switcher = Rc::downgrade(&sw);
+                    glib::idle_add_local_once(move || {
+                        if let Some(sw) = switcher.upgrade().filter(|sw| sw.open.get() && sw.hovered.get().is_none()) {
+                            sw.redraw_strip();
+                            sw.show_preview(false);
+                        }
+                    });
                 }
-                sw.redraw_strip();
-                sw.show_preview(false);
             });
             let switcher = Rc::downgrade(self);
             popout::on_click(&tile, move || {
@@ -568,12 +662,12 @@ impl WallpaperSwitcher {
             anim::animate_to(&preview, &self.crossfade, 1.0, |p, _| p.queue_draw());
         }
         if !self.previews.borrow().contains_key(&entry.path) {
-            let height = (self.preview_size().1 * self.device_scale()).round() as i32;
+            let height = self.preview_height();
             let path = entry.path.clone();
             let switcher = Rc::downgrade(self);
             glib::spawn_future_local(async move {
                 let p = path.clone();
-                let decoded = gio::spawn_blocking(move || wallpaper::still(&p).and_then(|still| still.to_str().and_then(|s| wallpaper::decode_scaled(s, height)))).await.ok().flatten();
+                let decoded = gio::spawn_blocking(move || wallpaper::still(&p).and_then(|still| wallpaper::decode_scaled_cached(&still, height))).await.ok().flatten();
                 let (Some(sw), Some((d, w, h))) = (switcher.upgrade(), decoded) else { return };
                 if !sw.open.get() {
                     return;
@@ -625,6 +719,10 @@ impl WallpaperSwitcher {
 }
 
 // ── Drawing helpers ─────────────────────────────────────────────────────────
+
+fn mtime(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
 
 fn surface(data: Vec<u8>, w: i32, h: i32) -> Option<cairo::ImageSurface> {
     cairo::ImageSurface::create_for_data(data, cairo::Format::ARgb32, w, h, w * 4).ok()

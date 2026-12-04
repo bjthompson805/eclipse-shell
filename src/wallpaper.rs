@@ -100,7 +100,7 @@ pub fn poster(clip: &Path) -> Option<PathBuf> {
     let mtime = std::fs::metadata(clip).and_then(|m| m.modified()).ok();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (clip, mtime).hash(&mut hasher);
-    let cache = glib::user_cache_dir().join("eclipse-shell").join("posters");
+    let cache = posters_dir();
     let out = cache.join(format!("{:016x}.png", hasher.finish()));
     if out.is_file() {
         return Some(out);
@@ -116,6 +116,10 @@ pub fn poster(clip: &Path) -> Option<PathBuf> {
         .status()
         .is_ok_and(|s| s.success());
     made.then_some(out)
+}
+
+fn posters_dir() -> PathBuf {
+    glib::user_cache_dir().join("eclipse-shell").join("posters")
 }
 
 /// The image to draw or theme from: the poster for a clip, else the path.
@@ -348,6 +352,37 @@ pub fn next() {
 /// (premultiplied BGRA) rows. Runs on a worker thread.
 pub fn decode_scaled(path: &str, height: i32) -> Option<(Vec<u8>, i32, i32)> {
     let pixbuf = gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, -1, height, true).ok()?;
+    Some(to_cairo(&pixbuf))
+}
+
+/// [`decode_scaled`] through a disk cache of scaled copies, kept by path,
+/// mtime and height: a big picture (Hyprland's own are 8K PNGs) is decoded
+/// at full size once, then read back small. Runs on a worker thread.
+pub fn decode_scaled_cached(path: &Path, height: i32) -> Option<(Vec<u8>, i32, i32)> {
+    use std::hash::{Hash, Hasher};
+    let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (path, mtime, height).hash(&mut hasher);
+    let dir = glib::user_cache_dir().join("eclipse-shell").join("scaled");
+    let copy = dir.join(format!("{:016x}.png", hasher.finish()));
+    if let Some(decoded) = copy.to_str().filter(|_| copy.is_file()).and_then(|c| decode_scaled(c, height)) {
+        return Some(decoded);
+    }
+    let pixbuf = gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, -1, height, true).ok()?;
+    if std::fs::create_dir_all(&dir).is_ok() {
+        // Written aside and moved in, so a reader never sees half a file.
+        let partial = copy.with_extension("part");
+        if pixbuf.savev(&partial, "png", &[("compression", "1")]).is_ok() {
+            let _ = std::fs::rename(&partial, &copy);
+        } else {
+            let _ = std::fs::remove_file(&partial);
+        }
+    }
+    Some(to_cairo(&pixbuf))
+}
+
+/// A pixbuf as cairo ARGB32 (premultiplied BGRA) rows.
+fn to_cairo(pixbuf: &gtk::gdk_pixbuf::Pixbuf) -> (Vec<u8>, i32, i32) {
     let (w, h) = (pixbuf.width(), pixbuf.height());
     let (stride, channels) = (pixbuf.rowstride() as usize, pixbuf.n_channels() as usize);
     let bytes = pixbuf.read_pixel_bytes();
@@ -361,7 +396,19 @@ pub fn decode_scaled(path: &str, height: i32) -> Option<(Vec<u8>, i32, i32)> {
             out.extend_from_slice(&[pre(p[2]), pre(p[1]), pre(p[0]), a as u8]);
         }
     }
-    Some((out, w, h))
+    (out, w, h)
+}
+
+/// The wallpaper on screen: what awww shows, or the clip it's the poster
+/// of. What was recorded only when awww can't say, since something other
+/// than the shell (awww itself, a script) may have set the picture since.
+pub async fn on_screen() -> Option<PathBuf> {
+    let recorded = recorded();
+    let Some(shown) = current().await.map(PathBuf::from) else { return recorded };
+    match recorded {
+        Some(clip) if is_video(&clip) && shown.starts_with(posters_dir()) => Some(clip),
+        _ => Some(shown),
+    }
 }
 
 /// The image on screen: a clip's poster while a live wallpaper plays.
