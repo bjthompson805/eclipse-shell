@@ -463,7 +463,7 @@ impl WallpaperSwitcher {
         folder.set_hexpand(true);
         folder.set_xalign(0.0);
         foot.append(&folder);
-        foot.append(&TextStyle::new(9.5 * s, pango::Weight::Medium, FAINT).mono().label("←→ choose · ↵ set · esc close"));
+        foot.append(&TextStyle::new(9.5 * s, pango::Weight::Medium, FAINT).mono().label("←→ choose · enter set · esc close"));
         column.append(&foot);
 
         let card = popout::card(&column);
