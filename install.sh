@@ -159,6 +159,29 @@ for profile in "$HOME/.profile" "$HOME/.bash_profile" "$HOME/.zprofile"; do
 	fi
 done
 
+# ---- PulseAudio apps through PipeWire ----------------------------------------
+
+# Pulse apps (browsers, mpv, GStreamer) reach PipeWire through pipewire-pulse,
+# which the session starts a second after PipeWire. The real pulseaudio comes
+# along as a dependency (wf-recorder, qt6-multimedia), and libpulse spawns it
+# for any app that finds no server: one that starts in that second takes the
+# socket, pipewire-pulse exits with "Address already in use", and Pulse apps
+# play to pulseaudio's own default device, whatever the mixer is set to.
+# Written once, and only when there is no client.conf: one already there is
+# left alone.
+pulse_conf="${XDG_CONFIG_HOME:-$HOME/.config}/pulse/client.conf"
+if [ ! -e "$pulse_conf" ]; then
+	mkdir -p "$(dirname "$pulse_conf")"
+	cat >"$pulse_conf" <<'EOF'
+# Written by eclipse-shell's install.sh. pipewire-pulse is the Pulse server;
+# don't let an app spawn pulseaudio in its place.
+autospawn = no
+EOF
+	say "turned off PulseAudio autospawn, so Pulse apps play through PipeWire ($pulse_conf)"
+elif grep -qsE '^[[:space:]]*autospawn[[:space:]]*=[[:space:]]*(yes|true|on|1)' "$pulse_conf"; then
+	say "$pulse_conf has autospawn on: pulseaudio may take the place of pipewire-pulse"
+fi
+
 # ---- root helper and boot script ---------------------------------------------
 
 if [ $system -eq 1 ]; then
