@@ -190,7 +190,8 @@ impl Adjust {
         }
         let (path, grade) = (self.path.clone(), self.grade.get());
         let stem = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "wallpaper".into());
-        let dir = path.parent().map(Path::to_owned).unwrap_or_else(wallpaper::dir);
+        // Beside the original, but Hyprland's own live in a system folder.
+        let dir = path.parent().filter(|_| !wallpaper::is_default(&path)).map(Path::to_owned).unwrap_or_else(wallpaper::dir);
         let out = (1..).map(|n| dir.join(if n == 1 { format!("{stem}-adjusted.png") } else { format!("{stem}-adjusted-{n}.png") })).find(|p| !p.exists()).unwrap_or_default();
         self.walls.set_status("Saving the adjusted copy…");
         let adjust = Rc::downgrade(self);
@@ -205,7 +206,7 @@ impl Adjust {
             }
             a.walls.set_status(&format!("Saved {}", out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
             if then_set {
-                a.walls.set_wallpaper(&out, false);
+                a.walls.set_wallpaper(&out);
             }
             a.walls.back(Some(out));
         });

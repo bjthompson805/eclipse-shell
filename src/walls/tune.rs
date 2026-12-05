@@ -1,13 +1,16 @@
 //! Tune palette: wallust options for one wallpaper, previewed before they
-//! touch the desktop. wallust runs in a scratch cache with templates and
-//! terminal sequences off and prints the scheme; the preview shows the 16
-//! colours and the shell's frame and bar drawn in them over the picture.
-//! Saving stores the options for that file (the shell applies them whenever
-//! it's set) and sets it.
+//! touch the desktop. wallust runs with the shell's palette template aimed
+//! at a scratch file, and its sequences and the user's templates off; the
+//! preview shows the 16 colours and the shell's frame and bar drawn in them
+//! over the picture, from the same background and accent the shell would
+//! take. It opens on the options saved for the file, else wallust's own
+//! choices for it (whatever palette it took when first set). Saving gives the
+//! file the options and that palette, which it keeps (the shell puts it back
+//! whenever it's set; Walls and the switcher badge its preview with it), and
+//! sets it.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -17,7 +20,7 @@ use gtk4 as gtk;
 
 use super::{ui, Walls};
 use crate::theme::{self, Palette, Rgba, TextStyle, BRIGHT, DIM, HAIR};
-use crate::wallpaper;
+use crate::wallpaper::{self, Scheme};
 
 const PALETTES: &[&str] = &["dark16", "harddark16", "saliencedark16", "saliencedarkbalanced16", "softdark16", "darkcomp16", "light16", "softlight16"];
 const COLORSPACES: &[&str] = &["lch", "lab", "salience", "lchmixed", "labmixed"];
@@ -56,8 +59,10 @@ struct Tune {
     walls: Rc<Walls>,
     path: PathBuf,
     options: RefCell<Options>,
-    /// The 16 colours for the options as they stand.
-    scheme: RefCell<Vec<Rgba>>,
+    /// The scheme for the options as they stand, once worked out.
+    scheme: RefCell<Option<Scheme>>,
+    /// The scheme is for the options as they stand (not an earlier choice's).
+    fresh: Cell<bool>,
     picture: RefCell<Option<cairo::ImageSurface>>,
     preview: gtk::DrawingArea,
     strip: gtk::DrawingArea,
@@ -75,6 +80,7 @@ pub fn show(walls: &Rc<Walls>, path: &Path) {
         path: path.to_owned(),
         options: RefCell::new(saved.as_ref().map(Options::from_json).unwrap_or_default()),
         scheme: RefCell::default(),
+        fresh: Cell::new(false),
         picture: RefCell::default(),
         preview: gtk::DrawingArea::builder().content_width(pw).content_height(ph).build(),
         strip: gtk::DrawingArea::builder().content_height(px(20.0)).hexpand(true).build(),
@@ -88,7 +94,7 @@ pub fn show(walls: &Rc<Walls>, path: &Path) {
         let tune = Rc::downgrade(&tune);
         move |_, cr, w, h| {
             if let Some(t) = tune.upgrade() {
-                draw_mock(cr, f64::from(w), f64::from(h), s, t.picture.borrow().as_ref(), &t.scheme.borrow());
+                draw_mock(cr, f64::from(w), f64::from(h), s, t.picture.borrow().as_ref(), t.scheme.borrow().as_ref());
             }
         }
     });
@@ -97,7 +103,7 @@ pub fn show(walls: &Rc<Walls>, path: &Path) {
         let tune = Rc::downgrade(&tune);
         move |_, cr, w, h| {
             if let Some(t) = tune.upgrade() {
-                draw_strip(cr, f64::from(w), f64::from(h), s, &t.scheme.borrow());
+                draw_strip(cr, f64::from(w), f64::from(h), s, t.scheme.borrow().as_ref().map_or(&[], |s| &s.colours));
             }
         }
     });
@@ -110,17 +116,23 @@ pub fn show(walls: &Rc<Walls>, path: &Path) {
         let tune = Rc::downgrade(&tune);
         move || {
             if let Some(t) = tune.upgrade() {
-                wallpaper::save_tune(&t.path, Some(t.options.borrow().to_json()));
-                t.walls.set_wallpaper(&t.path, false);
+                let mut saved = t.options.borrow().to_json();
+                // Colours still being worked out are worked out again when set.
+                if let Some(scheme) = t.scheme.borrow().as_ref().filter(|_| t.fresh.get()) {
+                    saved["scheme"] = scheme.json.clone();
+                }
+                wallpaper::save_tune(&t.path, Some(saved));
+                t.walls.load_palettes();
+                t.walls.set_wallpaper(&t.path);
                 t.walls.back(None);
             }
         }
     }));
+    // Back to wallust's own choices; nothing changes until saved.
     buttons.append(&ui::button(s, Some("restart_alt"), "Defaults", false, true, {
         let tune = Rc::downgrade(&tune);
         move || {
             if let Some(t) = tune.upgrade() {
-                wallpaper::save_tune(&t.path, None);
                 *t.options.borrow_mut() = Options::default();
                 t.render_controls();
                 t.recompute();
@@ -137,7 +149,7 @@ pub fn show(walls: &Rc<Walls>, path: &Path) {
     let (file, height) = (path.to_owned(), ph * walls.window.scale_factor().max(1));
     let weak = Rc::downgrade(&tune);
     glib::spawn_future_local(async move {
-        let decoded = gio::spawn_blocking(move || wallpaper::still(&file).and_then(|f| wallpaper::decode_scaled(f.to_str()?, height))).await.ok().flatten();
+        let decoded = gio::spawn_blocking(move || wallpaper::still(&file).and_then(|f| wallpaper::decode_scaled_cached(&f, height))).await.ok().flatten();
         let (Some(t), Some((data, w, h))) = (weak.upgrade(), decoded) else { return };
         *t.picture.borrow_mut() = cairo::ImageSurface::create_for_data(data, cairo::Format::ARgb32, w, h, w * 4).ok();
         t.preview.queue_draw();
@@ -229,32 +241,23 @@ impl Tune {
     fn recompute(self: &Rc<Self>) {
         let generation = self.generation.get().wrapping_add(1);
         self.generation.set(generation);
+        self.fresh.set(false);
         let tune = Rc::downgrade(self);
         glib::timeout_add_local_once(Duration::from_millis(250), move || {
             let Some(t) = tune.upgrade().filter(|t| t.generation.get() == generation) else { return };
             let (path, args) = (t.path.clone(), wallpaper::tune_args(&t.options.borrow().to_json()));
             let tune = Rc::downgrade(&t);
             glib::spawn_future_local(async move {
-                let scheme = gio::spawn_blocking(move || scheme(&path, &args)).await.ok().flatten();
+                let scheme = gio::spawn_blocking(move || wallpaper::scheme(&path, &args)).await.ok().flatten();
                 if let (Some(t), Some(scheme)) = (tune.upgrade().filter(|t| t.generation.get() == generation), scheme) {
-                    *t.scheme.borrow_mut() = scheme;
+                    *t.scheme.borrow_mut() = Some(scheme);
+                    t.fresh.set(true);
                     t.preview.queue_draw();
                     t.strip.queue_draw();
                 }
             });
         });
     }
-}
-
-/// The 16 colours wallust picks for `path` with `args`, without touching
-/// the desktop. Runs on a worker thread.
-fn scheme(path: &Path, args: &[String]) -> Option<Vec<Rgba>> {
-    let still = wallpaper::still(path)?;
-    let scratch = glib::user_cache_dir().join("eclipse-shell").join("walls").join("wallust-scratch");
-    std::fs::create_dir_all(&scratch).ok()?;
-    let out = Command::new("wallust").arg("run").arg(&still).args(["-T", "-s", "-q", "--no-hooks", "--print-scheme"]).args(args).env("XDG_CACHE_HOME", &scratch).output().ok()?;
-    let colours: Vec<Rgba> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| Rgba::hex(l.trim())).collect();
-    (colours.len() >= 8).then_some(colours)
 }
 
 fn draw_strip(cr: &cairo::Context, w: f64, h: f64, s: f64, scheme: &[Rgba]) {
@@ -278,7 +281,7 @@ fn draw_strip(cr: &cairo::Context, w: f64, h: f64, s: f64, scheme: &[Rgba]) {
 
 /// The picture with the shell's frame and bar drawn in the scheme's colours
 /// over it, so a tune is seen as it would look.
-fn draw_mock(cr: &cairo::Context, w: f64, h: f64, s: f64, picture: Option<&cairo::ImageSurface>, scheme: &[Rgba]) {
+fn draw_mock(cr: &cairo::Context, w: f64, h: f64, s: f64, picture: Option<&cairo::ImageSurface>, scheme: Option<&Scheme>) {
     let r = 10.0 * s;
     let _ = cr.save();
     theme::rounded_rect(cr, 0.0, 0.0, w, h, r);
@@ -295,7 +298,8 @@ fn draw_mock(cr: &cairo::Context, w: f64, h: f64, s: f64, picture: Option<&cairo
         let _ = cr.paint();
         let _ = cr.restore();
     }
-    if let (Some(&bg), Some(&c4)) = (scheme.first(), scheme.get(4)) {
+    // As the shell takes it (theme::load_palette): the background and color4.
+    if let Some((bg, &c4)) = scheme.and_then(|s| Some((s.background, s.colours.get(4)?))) {
         let palette = Palette::from_wallust(bg, c4);
         let (edge, band) = (4.0 * s, 16.0 * s);
         // The frame around a rounded hole.

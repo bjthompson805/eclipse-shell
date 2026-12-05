@@ -1,9 +1,13 @@
 //! The wallpaper the desktop shows, for surfaces that draw it themselves (the
 //! power menu's hero, the overview's workspaces), and changing it.
 //!
-//! Setting one hands it to awww with a transition, then themes the desktop
-//! from it: `wallust run` (rewriting the palette the shell watches, kitty's
-//! and Hyprland's colours) and a Hyprland config reload for the borders.
+//! Setting one hands it to awww with a transition, then puts its palette on
+//! the desktop. Each wallpaper keeps a palette (with its Tune palette
+//! options, in wallust-tunes.json): the one showing when it was first set,
+//! so a new wallpaper never changes the colours, until Walls' Tune palette
+//! gives it wallust's colours for it. A palette goes to the file the shell
+//! watches (wallust's colors.json), through `wallust cs` to the user's own
+//! wallust templates and terminals, and to Hyprland's borders by a reload.
 //! Sets run in order on one worker thread; a burst skips to the last.
 //!
 //! Live wallpapers are clips in ~/Pictures/livewalls. awww shows the clip's
@@ -11,15 +15,18 @@
 //! plays the clip over it (see [`crate::livewall`]); themes come from the
 //! poster. What's set is recorded in ~/.local/state/eclipse-shell/wallpaper.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 
 use gtk::{gio, glib};
 use gtk4 as gtk;
 
 use crate::hyprland;
+use crate::theme::Rgba;
 
 const EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp"];
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "webm", "mkv", "mov"];
@@ -83,6 +90,12 @@ const DEFAULTS_DIR: &str = "/usr/local/share/hypr";
 
 pub fn is_default(path: &Path) -> bool {
     path.starts_with(DEFAULTS_DIR)
+}
+
+/// A wallpaper's name to show: its file name, or Hyprland's own by number.
+pub fn display_name(path: &Path) -> String {
+    let stem = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if is_default(path) { format!("Hyprland default {}", stem.trim_start_matches("wall")) } else { stem }
 }
 
 /// A wallpaper's full size, without decoding it.
@@ -175,6 +188,14 @@ pub fn resume() {
                 start_livewall(&clip);
             }
         }
+        // No palette yet (it's only written when a wallpaper is set): make
+        // one for what's showing, so the shell isn't left on its fallback.
+        if !crate::theme::wallust_path().exists() {
+            if let Some(path) = recorded() {
+                theme_from(&path);
+            }
+        }
+        backfill_schemes();
     });
 }
 
@@ -264,19 +285,140 @@ fn apply(path: &Path, theme: bool) {
     }
     let _ = std::fs::create_dir_all(state_dir());
     let _ = std::fs::write(state_dir().join("wallpaper"), format!("{}\n", path.display()));
-    if !theme {
+    if theme {
+        theme_from(path);
+    }
+}
+
+/// Themes the desktop for `path` from the palette it keeps. One set for the
+/// first time keeps the palette showing, so setting a wallpaper never
+/// changes the colours by itself; only Walls' Tune palette gives one new
+/// colours. Runs on a worker thread.
+fn theme_from(path: &Path) {
+    let mut record = tunes().get(&path.display().to_string()).cloned().unwrap_or_else(|| serde_json::json!({}));
+    let showing = std::fs::read_to_string(crate::theme::wallust_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).and_then(|j| parse_scheme(&j));
+    if let Some(kept) = parse_scheme(&record["scheme"]) {
+        if showing.is_none_or(|s| s.json != kept.json) {
+            apply_scheme(&kept);
+        }
         return;
     }
+    let (scheme, changed) = match showing {
+        // First set: it takes the palette showing, which stays.
+        Some(s) if !is_tuned(&record) => (s, false),
+        // Tuned before tunes kept their colours, or no palette at all yet:
+        // wallust's pick.
+        _ => match scheme(path, &tune_args(&record)) {
+            Some(s) => (s, true),
+            None => return,
+        },
+    };
+    record["scheme"] = scheme.json.clone();
+    save_tune(path, Some(record));
+    if changed {
+        apply_scheme(&scheme);
+    }
+}
+
+/// Whether `record` holds Tune palette's options, not only a palette taken
+/// on a first set.
+fn is_tuned(record: &serde_json::Value) -> bool {
+    ["palette", "colorspace", "backend", "saturation", "threshold", "contrast"].iter().any(|k| record.get(k).is_some())
+}
+
+/// Puts `scheme` on the desktop: the palette the shell watches, and through
+/// `wallust cs` the user's own templates (kitty and the like) and terminals,
+/// then Hyprland's borders. Runs on a worker thread.
+fn apply_scheme(scheme: &Scheme) {
+    let json = &scheme.json;
+    let field = |k: &str| (k.to_owned(), json[k].clone());
+    let special: serde_json::Map<_, _> = ["background", "foreground", "cursor"].into_iter().map(field).collect();
+    let colors: serde_json::Map<_, _> = (0..16).map(|i| field(&format!("color{i}"))).collect();
+    let pywal = serde_json::json!({ "special": special, "colors": colors });
+    let file = glib::user_cache_dir().join("eclipse-shell").join("wallust").join("applied.json");
     let quiet = |program: &str| {
         let mut command = Command::new(program);
         command.stdout(Stdio::null()).stderr(Stdio::null());
         command
     };
-    let _ = quiet("wallust").arg("run").arg(&still).args(tune(path)).status();
+    if file.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&file, pywal.to_string()).is_ok() {
+        let _ = quiet("wallust").arg("cs").arg(&file).args(["-f", "pywal", "-q"]).status();
+    }
+    let palette = crate::theme::wallust_path();
+    if palette.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) {
+        let _ = std::fs::write(&palette, serde_json::to_string_pretty(json).unwrap_or_default());
+    }
     let _ = quiet("hyprctl").args(["reload", "config-only"]).status();
 }
 
-fn tunes_file() -> PathBuf {
+/// The palette template: wallust's colours as JSON.
+fn palette_template() -> String {
+    let mut keys = vec!["background".to_owned(), "foreground".to_owned(), "cursor".to_owned()];
+    keys.extend((0..16).map(|i| format!("color{i}")));
+    let fields: Vec<String> = keys.iter().map(|k| format!("  \"{k}\": \"{{{{{k}}}}}\"")).collect();
+    format!("{{\n{}\n}}\n", fields.join(",\n"))
+}
+
+/// Runs `wallust run` on `still` with `args` through a config of the shell's
+/// own in `dir`: the user's wallust.toml settings (backend, palette and the
+/// like) and one template, the palette as JSON, written to `target`. The
+/// user's templates and hooks don't run, nor terminal sequences. wallust's
+/// cache is the usual one, so a preview and the real thing agree: its
+/// results for a picture can depend on what it cached first. Runs on a
+/// worker thread.
+fn run_wallust(still: &Path, args: &[String], dir: &Path, target: &Path) -> bool {
+    let templates = dir.join("templates");
+    let user = std::fs::read_to_string(glib::user_config_dir().join("wallust").join("wallust.toml")).unwrap_or_default();
+    // The top-level settings: everything before the first table.
+    let settings: String = user.lines().take_while(|l| !l.trim_start().starts_with('[')).map(|l| format!("{l}\n")).collect();
+    let target = serde_json::to_string(&target.display().to_string()).unwrap_or_default();
+    let config = format!("{settings}\n[templates]\neclipse = {{ template = \"colors.json\", target = {target} }}\n");
+    let written = std::fs::create_dir_all(&templates).is_ok() && std::fs::write(dir.join("wallust.toml"), config).is_ok() && std::fs::write(templates.join("colors.json"), palette_template()).is_ok();
+    written
+        && Command::new("wallust")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .arg("run")
+            .arg(still)
+            .args(["-s", "-q", "--no-hooks", "-d"])
+            .arg(dir)
+            .args(args)
+            .status()
+            .is_ok_and(|s| s.success())
+}
+
+/// A palette: the background and the 16 colours, and all of it (foreground
+/// and cursor too) as the palette template writes it, as kept with a
+/// wallpaper.
+pub struct Scheme {
+    pub background: Rgba,
+    pub colours: Vec<Rgba>,
+    pub json: serde_json::Value,
+}
+
+/// A palette as the template writes it; None unless it's whole.
+fn parse_scheme(json: &serde_json::Value) -> Option<Scheme> {
+    let colour = |key: &str| json.get(key)?.as_str().and_then(Rgba::hex);
+    let colours: Vec<Rgba> = (0..16).map_while(|i| colour(&format!("color{i}"))).collect();
+    (colours.len() == 16 && colour("foreground").is_some() && colour("cursor").is_some()).then_some(())?;
+    Some(Scheme { background: colour("background")?, colours, json: json.clone() })
+}
+
+/// The scheme wallust picks for `path` with `args`, without touching the
+/// desktop. Runs on a worker thread.
+pub fn scheme(path: &Path, args: &[String]) -> Option<Scheme> {
+    static RUNS: AtomicU32 = AtomicU32::new(0);
+    let still = still(path)?;
+    let run = format!("preview-{}-{}", std::process::id(), RUNS.fetch_add(1, Ordering::Relaxed));
+    let dir = glib::user_cache_dir().join("eclipse-shell").join("wallust").join(run);
+    let target = dir.join("colors.json");
+    let text = run_wallust(&still, args, &dir, &target).then(|| std::fs::read_to_string(&target).ok()).flatten();
+    let _ = std::fs::remove_dir_all(&dir);
+    parse_scheme(&serde_json::from_str(&text?).ok()?)
+}
+
+/// Where each wallpaper's palette and Tune palette options are kept.
+pub fn tunes_file() -> PathBuf {
     state_dir().join("wallust-tunes.json")
 }
 
@@ -285,8 +427,9 @@ pub fn tunes() -> serde_json::Map<String, serde_json::Value> {
     std::fs::read_to_string(tunes_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
-/// Saves (or with None, forgets) the tune for `path`: palette, colorspace,
-/// backend, saturation, threshold, contrast.
+/// Saves (or with None, forgets) what `path` keeps: Tune palette's options
+/// (palette, colorspace, backend, saturation, threshold, contrast) if it was
+/// tuned, and its palette ("scheme").
 pub fn save_tune(path: &Path, tune: Option<serde_json::Value>) {
     let mut all = tunes();
     let key = path.display().to_string();
@@ -298,13 +441,26 @@ pub fn save_tune(path: &Path, tune: Option<serde_json::Value>) {
     let _ = std::fs::write(tunes_file(), serde_json::to_string_pretty(&all).unwrap_or_default());
 }
 
-/// Extra `wallust run` flags saved for this wallpaper; others use the wallust
-/// config's defaults.
-pub fn tune(path: &Path) -> Vec<String> {
-    let Some(t) = tunes().get(&path.display().to_string()).cloned() else { return Vec::new() };
-    tune_args(&t)
+/// The 16 colours each wallpaper keeps, by path: those it took when first
+/// set, or Tune palette gave it. One never set has none.
+pub fn kept_colours() -> HashMap<PathBuf, Vec<Rgba>> {
+    tunes().into_iter().filter_map(|(path, t)| Some((PathBuf::from(path), parse_scheme(&t["scheme"])?.colours))).collect()
 }
 
+/// Works out the palettes of tunes saved before tunes kept them, so they
+/// show on previews before they're next set. Runs on a worker thread.
+fn backfill_schemes() {
+    for (key, mut t) in tunes().into_iter().filter(|(_, t)| is_tuned(t) && parse_scheme(&t["scheme"]).is_none()) {
+        let path = PathBuf::from(key);
+        if let Some(scheme) = path.is_file().then(|| scheme(&path, &tune_args(&t))).flatten() {
+            t["scheme"] = scheme.json;
+            save_tune(&path, Some(t));
+        }
+    }
+}
+
+/// The `wallust run` flags of Tune palette's options in `t`; those not
+/// chosen are left to the wallust config.
 pub fn tune_args(t: &serde_json::Value) -> Vec<String> {
     // Enum values are short lowercase words; anything else is ignored.
     let name = |key: &str| t[key].as_str().filter(|v| !v.is_empty() && v.len() <= 32 && v.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())).map(str::to_owned);

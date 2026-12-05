@@ -25,7 +25,7 @@ use gtk::prelude::*;
 use gtk::{cairo, gdk, gio, glib, pango};
 use gtk4 as gtk;
 
-use crate::theme::{self, TextStyle, BRIGHT, CREAM, DIM, FAINT, HAIR};
+use crate::theme::{self, Rgba, TextStyle, BRIGHT, CREAM, DIM, FAINT, HAIR};
 use crate::{config, hyprland, mark, popout, wallpaper};
 use sources::{Browse, Item, Kind, Query, Source};
 use video::Player;
@@ -86,6 +86,10 @@ pub struct Walls {
     current_wall: RefCell<Option<PathBuf>>,
     /// The open tool (Tune or Adjust), held while it shows.
     tool: RefCell<Option<Rc<dyn std::any::Any>>>,
+    /// The palette each wallpaper keeps, by path, badged on the preview.
+    palettes: RefCell<HashMap<PathBuf, Vec<Rgba>>>,
+    /// Watches where they're kept.
+    kept_monitor: RefCell<Option<gio::FileMonitor>>,
     screen: (i32, i32),
 }
 
@@ -156,8 +160,20 @@ impl Walls {
             confirm_delete: Cell::new(false),
             current_wall: RefCell::new(wallpaper::recorded()),
             tool: RefCell::default(),
+            palettes: RefCell::new(wallpaper::kept_colours()),
+            kept_monitor: RefCell::default(),
             screen: (sw, sh),
         });
+        // The shell records a palette when a wallpaper is first set.
+        if let Ok(monitor) = gio::File::for_path(wallpaper::tunes_file()).monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
+            let weak = Rc::downgrade(&walls);
+            monitor.connect_changed(move |_, _, _, event| {
+                if matches!(event, gio::FileMonitorEvent::ChangesDoneHint | gio::FileMonitorEvent::Created) {
+                    weak.upgrade().into_iter().for_each(|w| w.load_palettes());
+                }
+            });
+            *walls.kept_monitor.borrow_mut() = Some(monitor);
+        }
 
         // Left: title and tabs, toolbar, grid. Right: the preview column.
         let left = gtk::Box::new(gtk::Orientation::Vertical, px(14.0));
@@ -499,7 +515,7 @@ impl Walls {
             let key = thumb.clone();
             let decoded = gio::spawn_blocking(move || {
                 let file = sources::fetch_picture(&thumb, referer, "thumbs")?;
-                wallpaper::decode_scaled(file.to_str()?, height)
+                decode(&thumb, &file, height)
             })
             .await
             .ok()
@@ -558,11 +574,14 @@ impl Walls {
         let area = gtk::DrawingArea::builder().content_width(pw).content_height(ph).build();
         area.set_draw_func({
             let (walls, key) = (Rc::downgrade(self), item.thumb.clone());
-            let preview_key = item.preview.clone();
+            // A site's wallpaper, once downloaded, is a library file like any other.
+            let (preview_key, file) = (item.preview.clone(), item.local.clone().or_else(|| item.saved().then(|| item.target())));
             move |_, cr, w, h| {
                 let Some(walls) = walls.upgrade() else { return };
                 let picture = walls.frame.borrow().clone().or_else(|| walls.previews.borrow().get(&preview_key).cloned()).or_else(|| walls.thumbs.borrow().get(&key).cloned());
-                draw_preview(cr, f64::from(w), f64::from(h), s, picture.as_ref());
+                let palettes = walls.palettes.borrow();
+                let colours = file.as_ref().and_then(|f| palettes.get(f)).map_or(&[][..], Vec::as_slice);
+                draw_preview(cr, f64::from(w), f64::from(h), s, picture.as_ref(), colours);
             }
         });
         self.side.append(&area);
@@ -634,14 +653,12 @@ impl Walls {
             }
             Some(path) => {
                 let set_path = path.clone();
-                // Sites' wallpapers keep the colours; Tune palette applies some.
-                let keep = item.source.remote();
                 if !current {
                     place(ui::button(s, Some("wallpaper"), "Set as wallpaper", true, true, {
                         let walls = walls.clone();
                         move || {
                             if let Some(w) = walls.upgrade() {
-                                w.set_wallpaper(&set_path, keep);
+                                w.set_wallpaper(&set_path);
                             }
                         }
                     }));
@@ -665,7 +682,9 @@ impl Walls {
                     }
                 }));
                 let armed = self.confirm_delete.get();
-                place(ui::button(s, Some("delete"), if armed { "Click again to delete" } else { "Delete" }, false, true, {
+                // Hyprland's own belong to the system.
+                let deletable = !wallpaper::is_default(&path);
+                place(ui::button(s, Some("delete"), if armed { "Click again to delete" } else { "Delete" }, false, deletable, {
                     let walls = walls.clone();
                     move || {
                         if let Some(w) = walls.upgrade() {
@@ -683,6 +702,14 @@ impl Walls {
             }));
         }
         self.side.append(&actions);
+    }
+
+    /// Re-reads the palettes the wallpapers keep, and redraws the preview's badge.
+    fn load_palettes(&self) {
+        *self.palettes.borrow_mut() = wallpaper::kept_colours();
+        if let Some(area) = self.preview.borrow().as_ref() {
+            area.queue_draw();
+        }
     }
 
     /// The preview's size: the column's width, the screen's shape.
@@ -716,7 +743,7 @@ impl Walls {
             let key = url.clone();
             let decoded = gio::spawn_blocking(move || {
                 let file = sources::fetch_picture(&url, referer, "full")?;
-                wallpaper::decode_scaled(file.to_str()?, height)
+                decode(&url, &file, height)
             })
             .await
             .ok()
@@ -760,7 +787,7 @@ impl Walls {
                 Ok(path) => {
                     w.set_status(&format!("Saved {}", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
                     if then_set {
-                        w.set_wallpaper(&path, true);
+                        w.set_wallpaper(&path);
                     }
                 }
                 Err(why) => w.set_status(&why),
@@ -772,14 +799,12 @@ impl Walls {
         });
     }
 
-    /// Sets `path` through the shell; `keep_colours` leaves the palette be.
-    fn set_wallpaper(self: &Rc<Self>, path: &std::path::Path, keep_colours: bool) {
+    /// Sets `path` through the shell, with the palette it keeps (one set for
+    /// the first time keeps the colours showing).
+    fn set_wallpaper(self: &Rc<Self>, path: &std::path::Path) {
         let shell = crate::exe().unwrap_or_else(|_| PathBuf::from("eclipse-shell"));
         let mut command = std::process::Command::new(shell);
         command.arg("wallpaper-set");
-        if keep_colours {
-            command.arg("--keep-colours");
-        }
         *self.current_wall.borrow_mut() = Some(path.to_owned());
         self.show_side();
         match command.arg(path).spawn() {
@@ -863,6 +888,13 @@ fn item_name(w: &Walls) -> String {
     w.current().map(|i| i.name).unwrap_or_default()
 }
 
+/// Decodes `file`, fetched for `url`, at `height`. Library files go through
+/// the disk cache of scaled copies the switcher uses too: Hyprland's own are
+/// 8K PNGs, too slow to decode in full on every look. Runs on a worker thread.
+fn decode(url: &str, file: &std::path::Path, height: i32) -> Option<(Vec<u8>, i32, i32)> {
+    if url.starts_with("http") { wallpaper::decode_scaled(file.to_str()?, height) } else { wallpaper::decode_scaled_cached(file, height) }
+}
+
 /// Paints `image` to cover (w, h), centred.
 fn cover(cr: &cairo::Context, image: &cairo::ImageSurface, w: f64, h: f64) {
     let (iw, ih) = (f64::from(image.width()), f64::from(image.height()));
@@ -925,7 +957,8 @@ fn draw_tile(cr: &cairo::Context, w: f64, h: f64, s: f64, picture: Option<&cairo
     let _ = cr.stroke();
 }
 
-fn draw_preview(cr: &cairo::Context, w: f64, h: f64, s: f64, picture: Option<&cairo::ImageSurface>) {
+/// The picture, badged top left with `colours`, the palette it gets when set.
+fn draw_preview(cr: &cairo::Context, w: f64, h: f64, s: f64, picture: Option<&cairo::ImageSurface>, colours: &[Rgba]) {
     let palette = theme::palette();
     let r = 10.0 * s;
     let _ = cr.save();
@@ -937,6 +970,7 @@ fn draw_preview(cr: &cairo::Context, w: f64, h: f64, s: f64, picture: Option<&ca
         cover(cr, p, w, h);
     }
     let _ = cr.restore();
+    theme::palette_badge(cr, 10.0 * s, 10.0 * s, s, colours);
     theme::rounded_rect(cr, 0.5, 0.5, w - 1.0, h - 1.0, r);
     cr.set_line_width(1.0);
     theme::set_source(cr, HAIR);

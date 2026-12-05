@@ -346,17 +346,20 @@ fn moewalls(query: &Query) -> Result<Vec<Item>, String> {
     Ok(items)
 }
 
+/// The library, then Hyprland's own wallpapers (as in the switcher).
 fn library(query: &Query) -> Vec<Item> {
     let needle = query.text.to_lowercase();
     wallpaper::list()
         .into_iter()
+        .chain(wallpaper::defaults())
         .filter(|p| match query.kind {
             Kind::All => true,
             Kind::Images => !wallpaper::is_video(p),
             Kind::Live => wallpaper::is_video(p),
         })
         .filter_map(|p| {
-            let name = p.file_stem()?.to_string_lossy().into_owned();
+            p.file_stem()?;
+            let name = wallpaper::display_name(&p);
             if !needle.is_empty() && !name.to_lowercase().contains(&needle) {
                 return None;
             }

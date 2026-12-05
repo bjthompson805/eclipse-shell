@@ -61,13 +61,8 @@ struct Entry {
 impl Entry {
     /// Listed by name while its thumbnail is made.
     fn pending(path: PathBuf) -> Self {
-        Self { name: display_name(&path), path, size: None, thumb: None, group: MONO, pending: true }
+        Self { name: wallpaper::display_name(&path), path, size: None, thumb: None, group: MONO, pending: true }
     }
-}
-
-fn display_name(path: &Path) -> String {
-    let stem = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    if wallpaper::is_default(path) { format!("Hyprland default {}", stem.trim_start_matches("wall")) } else { stem }
 }
 
 /// A thumbnail and its group, made on the worker, keyed by path and mtime.
@@ -97,6 +92,8 @@ pub struct WallpaperSwitcher {
     last_shown: RefCell<Option<PathBuf>>,
     crossfade: Rc<RefCell<Tween>>,
     view: RefCell<Option<View>>,
+    /// The palette each wallpaper keeps, by path, badged on the preview.
+    palettes: RefCell<HashMap<PathBuf, Vec<Rgba>>>,
 }
 
 /// The open card's live parts.
@@ -154,6 +151,7 @@ impl WallpaperSwitcher {
             last_shown: RefCell::default(),
             crossfade: Tween::shared(CROSSFADE_MS, Easing::OutCubic),
             view: RefCell::default(),
+            palettes: RefCell::default(),
         });
 
         let click = gtk::GestureClick::new();
@@ -228,6 +226,8 @@ impl WallpaperSwitcher {
         *self.last_shown.borrow_mut() = None;
         self.crossfade.borrow_mut().jump(1.0);
         self.window.set_monitor(self.monitor.borrow().as_ref());
+        // Walls may have tuned one since.
+        *self.palettes.borrow_mut() = wallpaper::kept_colours();
         let switcher = self.clone();
         glib::spawn_future_local(async move {
             let current = wallpaper::on_screen().await;
@@ -329,7 +329,7 @@ impl WallpaperSwitcher {
                     let Some(sw) = switcher.upgrade() else { return };
                     sw.making.borrow_mut().remove(&path);
                     let Some((path, t, thumb, group, size)) = made else { continue };
-                    let entry = Entry { name: display_name(&path), path: path.clone(), size, thumb: thumb.and_then(|(d, w, h)| surface(d, w, h)), group, pending: false };
+                    let entry = Entry { name: wallpaper::display_name(&path), path: path.clone(), size, thumb: thumb.and_then(|(d, w, h)| surface(d, w, h)), group, pending: false };
                     sw.cache.borrow_mut().insert(path, (t, entry.clone()));
                     sw.landed(entry);
                 }
@@ -711,6 +711,10 @@ impl WallpaperSwitcher {
         let _ = cr.set_source(&foot);
         let _ = cr.paint();
         let _ = cr.restore();
+        // The palette it keeps; one never set has none (it takes what shows).
+        if let Some(colours) = self.shown.borrow().as_ref().and_then(|p| self.palettes.borrow().get(p).cloned()) {
+            theme::palette_badge(cr, 10.0 * s, 10.0 * s, s, &colours);
+        }
         theme::rounded_rect(cr, 0.5, 0.5, w - 1.0, h - 1.0, radius);
         cr.set_line_width(1.0);
         theme::set_source(cr, HAIR);

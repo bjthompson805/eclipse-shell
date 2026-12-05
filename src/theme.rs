@@ -220,7 +220,8 @@ pub fn on_palette_change(f: impl Fn() + 'static) {
     LISTENERS.with(|l| l.borrow_mut().push(Box::new(f)));
 }
 
-fn wallust_path() -> std::path::PathBuf {
+/// The palette wallust writes for the shell (see `wallpaper::write_palette`).
+pub fn wallust_path() -> std::path::PathBuf {
     let cache = std::env::var_os("XDG_CACHE_HOME").map(Into::into).unwrap_or_else(|| glib::home_dir().join(".cache"));
     cache.join("wallust").join("colors.json")
 }
@@ -365,6 +366,29 @@ pub fn rounded_rect(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64)
     cr.arc(x + r, y + h - r, r, PI / 2.0, PI);
     cr.arc(x + r, y + r, r, PI, 3.0 * PI / 2.0);
     cr.close_path();
+}
+
+/// A tiny strip of a wallpaper's palette, top-left at (x, y): small enough to
+/// sit on the picture without hiding it, on a dark rim that keeps it clear
+/// against any picture.
+pub fn palette_badge(cr: &cairo::Context, x: f64, y: f64, s: f64, colours: &[Rgba]) {
+    if colours.is_empty() {
+        return;
+    }
+    let (cell, h, rim) = ((3.0 * s).round(), (6.0 * s).round(), (1.5 * s).round().max(1.0));
+    let w = cell * colours.len() as f64;
+    let _ = cr.save();
+    rounded_rect(cr, x - rim, y - rim, w + 2.0 * rim, h + 2.0 * rim, 2.0 * s + rim);
+    cr.set_source_rgba(0.0, 0.0, 0.0, 0.55);
+    let _ = cr.fill();
+    rounded_rect(cr, x, y, w, h, 2.0 * s);
+    cr.clip();
+    for (i, c) in colours.iter().enumerate() {
+        cr.rectangle(x + i as f64 * cell, y, cell + 0.5, h);
+        set_source(cr, c.alpha(1.0));
+        let _ = cr.fill();
+    }
+    let _ = cr.restore();
 }
 
 /// A rectangle whose corners are quarter superellipses (|x|^4 + |y|^4 = 1),
