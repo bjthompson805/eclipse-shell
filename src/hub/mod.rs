@@ -20,7 +20,7 @@ use crate::config::{self, Settings};
 use crate::theme::{self, TextStyle, BRIGHT, CREAM, DIM, FAINT, SUBTLE};
 use crate::update as updates;
 use crate::walls::ui;
-use crate::{app_window, hyprland, mark, popout};
+use crate::{app_window, hint, hyprland, mark, popout};
 use keybinds::Group;
 
 const APP_ID: &str = "io.github.bjthompson805.EclipseHub";
@@ -88,7 +88,7 @@ impl Page {
             Self::Input => "Focus, pointer, touchpad and keyboard. Changes apply at once.",
             Self::Rules => "How an app's windows open: floating, centred, pinned, at a size or on a workspace. Rules apply to windows opened after the change.",
             Self::Startup => "What starts when you log in.",
-            Self::Keybinds => "Every shortcut in your Hyprland config, read from hyprland.lua, modules/binds.lua, eclipse_shell.lua and user.lua.",
+            Self::Keybinds => "Every shortcut in your Hyprland config, under the file in ~/.config/hypr that binds it.",
             Self::Updates => "New commits to the checkout you installed from. An update pulls them and reinstalls the shell, after a boot environment to roll back to; it leaves system packages alone.",
         }
     }
@@ -376,6 +376,7 @@ impl Hub {
         let layers = gtk::Overlay::new();
         layers.set_child(Some(&back));
         layers.add_overlay(&body);
+        layers.add_overlay(&hint::layer());
         hub.window.set_child(Some(&layers));
 
         let keys = gtk::EventControllerKey::new();
@@ -692,7 +693,7 @@ impl Hub {
             self.title.set_text(page.name());
             self.about.set_text(page.about());
             if page == Page::Keybinds {
-                self.show_binds(|_| true);
+                self.show_binds(|_, _| true);
             } else if page == Page::Startup {
                 self.show_startup();
             } else if page == Page::Rules {
@@ -719,8 +720,8 @@ impl Hub {
                 found += self.show_rows(hits);
             }
         }
-        let bind_hits = |b: &keybinds::Bind| matches(format!("keybinds {} {}", b.keys.join(" "), b.what));
-        if self.binds.iter().flat_map(|g| &g.binds).any(bind_hits) {
+        let bind_hits = |file: &str, b: &keybinds::Bind| matches(format!("keybinds {file} {} {}", b.keys.join(" "), b.command));
+        if self.binds.iter().any(|g| g.binds.iter().any(|b| bind_hits(g.file, b))) {
             self.content.append(&popout::eyebrow(self.s, "Keybinds"));
             found += self.show_binds(bind_hits);
         }
@@ -1105,23 +1106,26 @@ impl Hub {
         });
     }
 
-    /// Appends a card per keybind group of the binds `keep` picks; returns how many.
-    fn show_binds(self: &Rc<Self>, keep: impl Fn(&keybinds::Bind) -> bool) -> usize {
+    /// Appends a card per file of the binds `keep` picks, given each one's
+    /// file; returns how many.
+    fn show_binds(self: &Rc<Self>, keep: impl Fn(&str, &keybinds::Bind) -> bool) -> usize {
         let s = self.s;
         let px = |v: f64| (v * s).round() as i32;
         if self.binds.is_empty() {
-            self.content.append(&ui::note(s, "keyboard", "No binds found in ~/.config/hypr (hyprland.lua, modules/binds.lua, eclipse_shell.lua, user.lua)."));
+            self.content.append(&ui::note(s, "keyboard", &format!("No binds found in ~/.config/hypr ({}).", keybinds::FILES.join(", "))));
             return 0;
         }
         let mut total = 0;
         for group in &self.binds {
-            let binds: Vec<&keybinds::Bind> = group.binds.iter().filter(|b| keep(b)).collect();
+            let binds: Vec<&keybinds::Bind> = group.binds.iter().filter(|b| keep(group.file, b)).collect();
             if binds.is_empty() {
                 continue;
             }
             total += binds.len();
             let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            let heading = popout::micro_label(s, &group.title);
+            // The file as it's spelled, not in micro_label's capitals.
+            let heading = TextStyle::new(9.5 * s, pango::Weight::Semibold, SUBTLE).mono().label(group.file);
+            heading.set_xalign(0.0);
             heading.set_margin_start(px(16.0));
             heading.set_margin_top(px(12.0));
             heading.set_margin_bottom(px(6.0));
@@ -1138,10 +1142,10 @@ impl Hub {
                     caps.append(&keycap(s, key));
                 }
                 line.append(&caps);
-                let style = if bind.raw { TextStyle::new(10.0 * s, pango::Weight::Medium, DIM).mono() } else { TextStyle::new(11.0 * s, pango::Weight::Medium, CREAM) };
-                let what = style.label(&bind.what);
+                let what = TextStyle::new(10.0 * s, pango::Weight::Medium, DIM).mono().label(&bind.command);
                 what.set_valign(gtk::Align::Center);
                 popout::fill(&what);
+                hint::float_when_cut(&what, s);
                 line.append(&what);
                 list.append(&line);
             }
@@ -1171,7 +1175,7 @@ impl Hub {
             self.footer.remove(&c);
         }
         if self.query.borrow().is_empty() && matches!(self.page.get(), Page::Startup | Page::Rules) {
-            let status = TextStyle::new(10.0 * s, pango::Weight::Medium, FAINT).label("Kept in ~/.config/hypr/eclipse.lua with the hub's other Hyprland changes.");
+            let status = TextStyle::new(10.0 * s, pango::Weight::Medium, FAINT).label("Kept in ~/.config/hypr/eclipse_hub_settings.lua with the hub's other Hyprland changes.");
             popout::fill(&status);
             self.footer.append(&status);
             return;
@@ -1185,7 +1189,7 @@ impl Hub {
         }
         if self.query.borrow().is_empty() && matches!(self.page.get(), Page::Windows | Page::Input) {
             let changed = !hypr::overrides().is_empty();
-            let status = TextStyle::new(10.0 * s, pango::Weight::Medium, FAINT).label("Changes apply at once and are kept in ~/.config/hypr/eclipse.lua.");
+            let status = TextStyle::new(10.0 * s, pango::Weight::Medium, FAINT).label("Changes apply at once and are kept in ~/.config/hypr/eclipse_hub_settings.lua.");
             popout::fill(&status);
             status.set_valign(gtk::Align::Center);
             self.footer.append(&status);

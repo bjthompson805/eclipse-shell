@@ -1,56 +1,43 @@
 //! The keybind legend, read from the Hyprland Lua config: every `hl.bind`
 //! in `hyprland.lua` (a stock config keeps its binds there),
-//! `modules/binds.lua`, the `eclipse_shell.lua` and `eclipse_apps.lua`
-//! install.sh writes, then `user.lua`. A comment after a blank line
-//! heads a group; a bind's trailing comment says what it does, and without
-//! one its command stands in.
+//! `modules/binds.lua`, the `eclipse_shell.lua` install.sh writes, then
+//! `user.lua`, by file, each with the command it runs.
 
-use std::path::Path;
+/// The files read, relative to `~/.config/hypr`, in the order shown.
+pub const FILES: [&str; 4] = ["hyprland.lua", "modules/binds.lua", "eclipse_shell.lua", "user.lua"];
 
+/// The binds of one file.
 pub struct Group {
-    pub title: String,
+    /// The file, relative to `~/.config/hypr`.
+    pub file: &'static str,
     pub binds: Vec<Bind>,
 }
 
 pub struct Bind {
     /// The chord, one key per cap: ["Super", "Shift", "W"].
     pub keys: Vec<String>,
-    pub what: String,
-    /// True when `what` is the command rather than a description.
-    pub raw: bool,
+    /// The command an `exec_cmd` runs, or the dispatcher.
+    pub command: String,
 }
 
+/// Each file of [`FILES`] that binds anything, with its binds.
 pub fn load() -> Vec<Group> {
     let hypr = gtk4::glib::user_config_dir().join("hypr");
-    let mut groups = read(&hypr.join("hyprland.lua"), "Hyprland");
-    groups.extend(read(&hypr.join("modules").join("binds.lua"), "Keybinds"));
-    groups.extend(read(&hypr.join("eclipse_shell.lua"), "Eclipse Shell"));
-    groups.extend(read(&hypr.join("eclipse_apps.lua"), "Apps"));
-    groups.extend(read(&hypr.join("user.lua"), "Your own"));
-    groups.retain(|g| !g.binds.is_empty());
-    groups
+    FILES
+        .into_iter()
+        .filter_map(|file| {
+            let binds = parse(&std::fs::read_to_string(hypr.join(file)).ok()?);
+            (!binds.is_empty()).then_some(Group { file, binds })
+        })
+        .collect()
 }
 
-fn read(path: &Path, first: &str) -> Vec<Group> {
-    std::fs::read_to_string(path).map(|text| parse(&text, first)).unwrap_or_default()
-}
-
-fn parse(text: &str, first: &str) -> Vec<Group> {
-    let mut groups = vec![Group { title: first.to_owned(), binds: Vec::new() }];
+fn parse(text: &str) -> Vec<Bind> {
+    let mut binds = Vec::new();
     // Lua locals holding key names, like `local mod = "SUPER"`.
     let mut locals: Vec<(String, String)> = Vec::new();
-    let mut after_blank = true;
     for line in text.lines().map(str::trim) {
-        if line.is_empty() {
-            after_blank = true;
-            continue;
-        }
-        let blank = std::mem::replace(&mut after_blank, false);
-        if let Some(comment) = line.strip_prefix("--") {
-            let comment = comment.trim();
-            if blank && !comment.is_empty() && !comment.starts_with("hl.") {
-                groups.push(Group { title: heading(comment), binds: Vec::new() });
-            }
+        if line.is_empty() || line.starts_with("--") {
             continue;
         }
         // A bind kept in a local, as the stock config's
@@ -66,35 +53,17 @@ fn parse(text: &str, first: &str) -> Vec<Group> {
             None => line,
         };
         let Some(args) = line.strip_prefix("hl.bind(") else { continue };
-        let (code, comment) = split_comment(args);
-        let Some((key, action)) = split_top(code) else { continue };
+        let Some((key, action)) = split_top(strip_comment(args)) else { continue };
         let keys = chord(key, &locals);
         if keys.is_empty() {
             continue;
         }
-        let (what, raw) = match comment {
-            Some(c) => (sentence(c), false),
-            None => (command(action, &locals), true),
-        };
-        groups.last_mut().unwrap().binds.push(Bind { keys, what, raw });
+        binds.push(Bind { keys, command: command(action, &locals) });
     }
-    groups
+    binds
 }
 
-/// A group title from its comment: the first sentence, without the stop or
-/// a trailing pointer like the stock config's ", see https://...".
-fn heading(comment: &str) -> String {
-    let first = comment.split(". ").next().unwrap_or(comment);
-    let first = first.split(", see ").next().unwrap_or(first);
-    first.trim_end_matches('.').to_owned()
-}
-
-fn sentence(comment: &str) -> String {
-    let mut chars = comment.chars();
-    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
-}
-
-/// What a bind without a comment runs: the command of an `exec_cmd`, or the dispatcher.
+/// What a bind runs: the command of an `exec_cmd`, or the dispatcher.
 fn command(action: &str, locals: &[(String, String)]) -> String {
     if let Some(at) = action.find("exec_cmd(") {
         // The argument up to its closing paren: literals and locals joined
@@ -124,8 +93,8 @@ fn command(action: &str, locals: &[(String, String)]) -> String {
     action.split('(').next().unwrap_or(action).replace(['.', '_'], " ")
 }
 
-/// Splits a line's code from its trailing `--` comment, skipping any inside strings.
-fn split_comment(line: &str) -> (&str, Option<&str>) {
+/// A line's code, without its trailing `--` comment, skipping any inside strings.
+fn strip_comment(line: &str) -> &str {
     let mut quote = None;
     let bytes = line.as_bytes();
     let mut i = 0;
@@ -134,12 +103,12 @@ fn split_comment(line: &str) -> (&str, Option<&str>) {
             (Some(_), b'\\') => i += 1,
             (Some(q), c) if c == q => quote = None,
             (None, b'"' | b'\'') => quote = Some(bytes[i]),
-            (None, b'-') if bytes.get(i + 1) == Some(&b'-') => return (&line[..i], Some(line[i + 2..].trim())),
+            (None, b'-') if bytes.get(i + 1) == Some(&b'-') => return &line[..i],
             _ => {}
         }
         i += 1;
     }
-    (line, None)
+    line
 }
 
 /// A call's argument text, `text` starting just inside its paren: up to the
@@ -277,19 +246,17 @@ hl.bind("XF86AudioMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ to
 
     #[test]
     fn stock_config() {
-        let groups = parse(STOCK, "Hyprland");
-        let binds: Vec<&Bind> = groups.iter().flat_map(|g| &g.binds).collect();
-        assert_eq!(groups.last().unwrap().title, "Example binds");
+        let binds = parse(STOCK);
         assert_eq!(binds.len(), 4);
-        assert_eq!((binds[0].keys.join("+"), binds[0].what.as_str()), ("Super+Q".to_owned(), "kitty"));
-        assert_eq!((binds[1].keys.join("+"), binds[1].what.as_str()), ("Super+C".to_owned(), "window close"));
-        assert_eq!((binds[2].keys.join("+"), binds[2].what.as_str()), ("Super+Alt+W".to_owned(), "eclipse-shell wallpaper-next"));
-        assert_eq!(binds[3].what, "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle");
+        assert_eq!((binds[0].keys.join("+"), binds[0].command.as_str()), ("Super+Q".to_owned(), "kitty"));
+        assert_eq!((binds[1].keys.join("+"), binds[1].command.as_str()), ("Super+C".to_owned(), "window close"));
+        assert_eq!((binds[2].keys.join("+"), binds[2].command.as_str()), ("Super+Alt+W".to_owned(), "eclipse-shell wallpaper-next"));
+        assert_eq!(binds[3].command, "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle");
     }
 
     #[test]
     fn app_keys() {
-        // As install.sh writes eclipse_apps.lua.
+        // App keys as install.sh writes them, with comments.
         let text = r#"-- Apps. Written by eclipse-shell's install.sh; edit freely.
 hl.bind("SUPER + ALT + C", hl.dsp.exec_cmd("kcalc"))                               -- calculator (KCalc)
 hl.bind("SUPER + ALT + N", hl.dsp.exec_cmd("/home/me/.local/bin/markdown-writer"))  -- notepad (markdown-writer)
@@ -299,31 +266,23 @@ hl.window_rule({
     match  = { class = "org.kde.kcalc" },
 })
 "#;
-        let mut groups = parse(text, "Apps");
-        groups.retain(|g| !g.binds.is_empty());
-        assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].title, "Apps");
-        let binds: Vec<(String, &str)> = groups[0].binds.iter().map(|b| (b.keys.join("+"), b.what.as_str())).collect();
-        assert_eq!(binds, [("Super+Alt+C".to_owned(), "Calculator (KCalc)"), ("Super+Alt+N".to_owned(), "Notepad (markdown-writer)")]);
+        // The commands, not the comments; a full path by its program's name.
+        let binds: Vec<(String, String)> = parse(text).into_iter().map(|b| (b.keys.join("+"), b.command)).collect();
+        assert_eq!(binds, [("Super+Alt+C".to_owned(), "kcalc".to_owned()), ("Super+Alt+N".to_owned(), "markdown-writer".to_owned())]);
     }
 
     #[test]
-    fn groups_and_binds() {
-        let groups = parse(SAMPLE, "Keybinds");
-        let titles: Vec<&str> = groups.iter().map(|g| g.title.as_str()).collect();
-        assert_eq!(titles, ["Keybinds", "Windows", "Workspaces"]);
-        let windows = &groups[1].binds;
-        assert_eq!(windows[0].keys, ["Super", "Q"]);
-        assert_eq!(windows[0].what, "Close active window");
-        assert!(!windows[0].raw);
-        assert_eq!(windows[1].keys, ["Super", "Enter"]);
-        assert_eq!((windows[1].what.as_str(), windows[1].raw), ("kitty", true));
-        assert_eq!(windows[2].keys, ["Super", "Left drag"]);
-        assert_eq!(windows[2].what, "window drag");
-        let ws = &groups[2].binds;
-        assert_eq!(ws.len(), 2);
-        assert_eq!(ws[0].keys, ["Super", "Alt", "1–0"]);
-        assert_eq!(ws[1].keys, ["Mute"]);
-        assert!(ws[1].what.starts_with("wpctl set-mute"));
+    fn binds() {
+        let binds = parse(SAMPLE);
+        assert_eq!(binds.len(), 5);
+        assert_eq!(binds[0].keys, ["Super", "Q"]);
+        assert_eq!(binds[0].command, "window close");
+        assert_eq!(binds[1].keys, ["Super", "Enter"]);
+        assert_eq!(binds[1].command, "kitty");
+        assert_eq!(binds[2].keys, ["Super", "Left drag"]);
+        assert_eq!(binds[2].command, "window drag");
+        assert_eq!(binds[3].keys, ["Super", "Alt", "1–0"]);
+        assert_eq!(binds[4].keys, ["Mute"]);
+        assert!(binds[4].command.starts_with("wpctl set-mute"));
     }
 }

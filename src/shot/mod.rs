@@ -117,9 +117,6 @@ struct State {
     selected: Option<usize>,
     move_start: Option<(f64, f64)>,
     move_offset: (f64, f64),
-    settings_open: bool,
-    listening: bool,
-    hotkey: String,
     /// Exporting: input is ignored from here on.
     busy: bool,
 }
@@ -267,9 +264,6 @@ async fn capture(monitor_mode: bool) -> Option<Rc<Shot>> {
         selected: None,
         move_start: None,
         move_offset: (0.0, 0.0),
-        settings_open: false,
-        listening: false,
-        hotkey: hotkey::current().unwrap_or_else(|| "\u{2014}".to_owned()),
         busy: false,
     };
     Some(Rc::new(Shot { monitor_mode, mons, windows, overlays: RefCell::default(), state: RefCell::new(state) }))
@@ -395,7 +389,6 @@ impl Shot {
                 &fixed,
             );
             fixed.put(&toolbar.widget, 0.0, 0.0);
-            fixed.put(&toolbar.panel, 0.0, 0.0);
             fixed.put(&toolbar.tip, 0.0, 0.0);
             toolbar.widget.set_visible(false);
 
@@ -404,7 +397,6 @@ impl Shot {
             stage.add_overlay(&fixed);
             stage.set_cursor_from_name(Some("crosshair"));
             toolbar.widget.set_cursor_from_name(Some("default"));
-            toolbar.panel.set_cursor_from_name(Some("default"));
             window.set_child(Some(&stage));
             self.wire(i, &window, &stage, &fixed);
             overlays.push(Overlay { window, mon: i, fixed, dims, area, area_at: Cell::new((0.0, 0.0)), hover, toolbar });
@@ -427,7 +419,7 @@ impl Shot {
         let on_bar = {
             let fixed = fixed.downgrade();
             move |x: f64, y: f64| {
-                // A press on the toolbar or its panel is theirs.
+                // A press on the toolbar is its own.
                 let Some(fixed) = fixed.upgrade() else { return false };
                 fixed.pick(x, y, gtk::PickFlags::DEFAULT).is_some_and(|w| w != fixed.clone().upcast::<gtk::Widget>())
             }
@@ -495,9 +487,6 @@ impl Shot {
             rough: st.rough,
             can_undo: st.model.can_undo(),
             can_redo: st.model.can_redo(),
-            settings_open: st.settings_open,
-            hotkey: st.hotkey.clone(),
-            listening: st.listening,
         }
     }
 
@@ -555,9 +544,6 @@ impl Shot {
                 }
                 let y = y.max(8.0);
                 o.fixed.move_(&o.toolbar.widget, x, y);
-                let (_, pnat) = o.toolbar.panel.preferred_size();
-                let px = (x + o.toolbar.gear_x() - f64::from(pnat.width()) / 2.0).clamp(8.0, (m.w - f64::from(pnat.width()) - 8.0).max(8.0));
-                o.fixed.move_(&o.toolbar.panel, px, (y - f64::from(pnat.height()) - 6.0).max(8.0));
             }
             o.area.queue_draw();
         }
@@ -571,9 +557,6 @@ impl Shot {
             rough: st.rough,
             can_undo: st.model.can_undo(),
             can_redo: st.model.can_redo(),
-            settings_open: st.settings_open,
-            hotkey: st.hotkey.clone(),
-            listening: st.listening,
         }
     }
 
@@ -853,26 +836,11 @@ impl Shot {
     /// A key on any overlay; true when it was used.
     fn key(self: &Rc<Self>, key: gdk::Key, mods: gdk::ModifierType) -> bool {
         let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
-        let (typing, listening, settings, selected, busy) = {
+        let (typing, selected, busy) = {
             let st = self.state.borrow();
-            (st.text_editing, st.listening, st.settings_open, st.selected, st.busy)
+            (st.text_editing, st.selected, st.busy)
         };
         if busy {
-            return true;
-        }
-        if listening {
-            if key == gdk::Key::Escape {
-                self.state.borrow_mut().listening = false;
-                self.layout();
-            } else if let Some(bind) = hotkey::bind_string(key, mods) {
-                hotkey::set(&bind);
-                {
-                    let mut st = self.state.borrow_mut();
-                    st.listening = false;
-                    st.hotkey = bind;
-                }
-                self.layout();
-            }
             return true;
         }
         if typing {
@@ -899,10 +867,7 @@ impl Shot {
         }
         match key {
             gdk::Key::Escape => {
-                if settings {
-                    self.state.borrow_mut().settings_open = false;
-                    self.layout();
-                } else if selected.is_some() {
+                if selected.is_some() {
                     self.state.borrow_mut().selected = None;
                     self.redraw();
                 } else {
@@ -950,11 +915,6 @@ impl Shot {
                         st.move_offset = (0.0, 0.0);
                     }
                 }
-                Action::Settings => {
-                    st.settings_open = !st.settings_open;
-                    st.listening = false;
-                }
-                Action::Listen => st.listening = !st.listening,
                 Action::Copy | Action::Save | Action::Upload => {}
             }
         }
@@ -1232,58 +1192,6 @@ fn notify(title: &str, body: &str) {
             let _ = c.wait();
         })
     });
-}
-
-/// The capture keys, in ~/.config/hypr/eclipse_capture.lua: the gear's
-/// panel shows and records the region key (the first bind there).
-mod hotkey {
-    use super::*;
-
-    pub fn path() -> PathBuf {
-        glib::user_config_dir().join("hypr").join("eclipse_capture.lua")
-    }
-
-    /// The first bind's keys, as Hyprland spells them.
-    pub fn current() -> Option<String> {
-        let text = std::fs::read_to_string(path()).ok()?;
-        text.lines().find_map(|l| l.trim().strip_prefix("hl.bind(\"").and_then(|r| r.split_once('"')).map(|(k, _)| k.to_owned()))
-    }
-
-    /// Rebinds the region key and reloads Hyprland.
-    pub fn set(bind: &str) {
-        let Ok(text) = std::fs::read_to_string(path()) else { return };
-        let mut done = false;
-        let out: String = text
-            .lines()
-            .map(|l| match l.trim().strip_prefix("hl.bind(\"").and_then(|r| r.split_once('"')) {
-                Some((_, rest)) if !done => {
-                    done = true;
-                    format!("hl.bind(\"{bind}\"{rest}\n")
-                }
-                _ => format!("{l}\n"),
-            })
-            .collect();
-        if std::fs::write(path(), out).is_ok() {
-            let _ = hyprland::request("reload");
-        }
-    }
-
-    /// A key press as a bind, "SUPER + SHIFT + s"; none for a lone modifier.
-    pub fn bind_string(key: gdk::Key, mods: gdk::ModifierType) -> Option<String> {
-        use gdk::ModifierType as M;
-        let name = key.name()?.to_string();
-        if ["Shift", "Control", "Alt", "Super", "Meta", "Hyper", "ISO_Level3_Shift", "Caps_Lock"].iter().any(|m| name.starts_with(m)) {
-            return None;
-        }
-        let name = if name.chars().count() == 1 { name.to_lowercase() } else { name };
-        let mut parts: Vec<String> = [(M::SUPER_MASK, "SUPER"), (M::CONTROL_MASK, "CTRL"), (M::ALT_MASK, "ALT"), (M::SHIFT_MASK, "SHIFT")]
-            .into_iter()
-            .filter(|(m, _)| mods.contains(*m))
-            .map(|(_, n)| n.to_owned())
-            .collect();
-        parts.push(name);
-        Some(parts.join(" + "))
-    }
 }
 
 #[cfg(test)]

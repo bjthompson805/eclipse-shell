@@ -31,10 +31,104 @@ user=$(id -un)
 say() { printf '  %s\n' "$*"; }
 
 if command -v doas >/dev/null 2>&1; then as_root=doas; else as_root=sudo; fi
+hypr="$HOME/.config/hypr"
+
+# ---- apps on keys ------------------------------------------------------------
+
+# An app installed to open from a key (KCalc on Super+Alt+C, markdown-writer
+# on Super+Alt+N) is installed only when that key can open it: the Hyprland
+# config is Lua, where install.sh binds app keys, and the key is free or
+# already opens the app. A key the config binds to something else keeps its
+# bind, and the app it would have opened isn't installed.
+
+# The rest of each line of the Lua config that binds a key, given as
+# "SUPER + ALT + C": the action and any comment. Nothing when it's free. Keys
+# match whatever their modifiers' order and case, and through string locals
+# such as the stock config's `local mainMod = "SUPER"`.
+key_binds() {
+	[ -d "$hypr" ] || return 0
+	find "$hypr" -name '*.lua' ! -name '*.bak*' ! -name '*.pre-*' -exec awk -v want="$1" '
+	function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+	# A chord as "SUPER CTRL ALT SHIFT KEY", the modifiers in that order.
+	function chord(s,   n, part, i, p, mods, key) {
+		n = split(toupper(s), part, "+")
+		for (i = 1; i <= n; i++) {
+			p = trim(part[i])
+			if (p == "MOD4") p = "SUPER"
+			if (p == "MOD1") p = "ALT"
+			if (p == "CONTROL") p = "CTRL"
+			if (p ~ /^(SUPER|CTRL|ALT|SHIFT)$/) mods[p] = 1
+			else if (p != "") key = p
+		}
+		return ("SUPER" in mods ? "SUPER " : "") ("CTRL" in mods ? "CTRL " : "") ("ALT" in mods ? "ALT " : "") ("SHIFT" in mods ? "SHIFT " : "") key
+	}
+	BEGIN { want = chord(want) }
+	FNR == 1 { split("", vars) }
+	{ line = trim($0) }
+	line ~ /^--/ { next }
+	line ~ /^local [A-Za-z_][A-Za-z0-9_]* *= *"[^"]*"/ {
+		name = substr(line, 7); sub(/ *=.*/, "", name)
+		value = line; sub(/^[^"]*"/, "", value); sub(/".*/, "", value)
+		vars[name] = value
+		next
+	}
+	(at = index(line, "hl.bind(")) == 0 { next }
+	{
+		args = substr(line, at + 8)
+		# The key is the first argument: up to a comma outside quotes.
+		quote = ""
+		for (i = 1; i <= length(args); i++) {
+			c = substr(args, i, 1)
+			if (quote != "") { if (c == quote) quote = "" }
+			else if (c == "\"" || c == "\047") quote = c
+			else if (c == ",") break
+		}
+		n = split(substr(args, 1, i - 1), part, /\.\./)
+		spelled = ""
+		for (j = 1; j <= n; j++) {
+			p = trim(part[j])
+			if (p ~ /^["\047]/) spelled = spelled substr(p, 2, length(p) - 2)
+			else if (p in vars) spelled = spelled vars[p]
+			else spelled = spelled "?"  # a loop variable
+		}
+		if (chord(spelled) == want) print substr(args, i + 1)
+	}' {} +
+}
+
+# Whether the app `command` may go on `key`; says why not when it may not.
+# $3 names the key and $4 the app, for that.
+key_opens() {
+	if [ ! -f "$hypr/hyprland.lua" ] && [ -f "$hypr/hyprland.conf" ]; then
+		say "$4 not installed: install.sh binds app keys only in a Lua Hyprland config"
+		return 1
+	fi
+	bound=$(key_binds "$1")
+	[ -n "$bound" ] || return 0
+	if ! printf '%s\n' "$bound" | grep -qF -- "$2"; then
+		say "$4 not installed: $3 is bound in your Hyprland config already"
+		return 1
+	fi
+}
+# The line binding `key` to the Lua `action`, when nothing in the config
+# binds that key yet; else nothing, and it says so (on stderr, as callers
+# take the line from stdout).
+bind_free() {
+	if [ -n "$(key_binds "$1")" ]; then
+		say "$1 is bound in your Hyprland config already; left as it is" >&2
+	else
+		printf 'hl.bind(%-20s %s)\n' "\"$1\"," "$2"
+	fi
+}
+
+kcalc=0
+key_opens "SUPER + ALT + C" kcalc Super+Alt+C KCalc && kcalc=1
+markdown_writer=0
+key_opens "SUPER + ALT + N" "$HOME/.local/bin/markdown-writer" Super+Alt+N markdown-writer && markdown_writer=1
 
 # ---- packages ----------------------------------------------------------------
 
-packages="gtk4 adwaita-icon-theme gtk4-layer-shell rust curl wallust papirus-icon-theme nerd-fonts-jetbrainsmono pipewire pipewire-spa-oss-ng wireplumber webp-pixbuf-loader awww hyprsunset mpv mpv-mpris yt-dlp dbus consolekit2 polkit bsdisks wf-recorder slurp grim wl-clipboard cliphist kcalc"
+packages="gtk4 adwaita-icon-theme gtk4-layer-shell rust curl wallust papirus-icon-theme nerd-fonts-jetbrainsmono pipewire pipewire-spa-oss-ng wireplumber webp-pixbuf-loader awww hyprsunset mpv mpv-mpris yt-dlp dbus consolekit2 polkit bsdisks wf-recorder slurp grim wl-clipboard cliphist"
+[ $kcalc -eq 0 ] || packages="$packages kcalc"
 if [ $system -eq 1 ]; then
 	# Ask for the password once, up front, so a missing tty fails here.
 	if [ "$as_root" = sudo ] && ! sudo -v; then
@@ -104,17 +198,20 @@ done
 
 # ---- markdown-writer ---------------------------------------------------------
 
-# The notepad (Super+Alt+N). It ships Linux packages only, so it is built
-# from its latest release tag. Offline or broken, the copy already in
-# ~/.local/bin stays and the install goes on.
+# The notepad (Super+Alt+N), when that key can open it (see "apps on keys").
+# It ships Linux packages only, so it is built from its latest release tag.
+# Offline or broken, the copy already in ~/.local/bin stays and the install
+# goes on.
 mw="${XDG_CACHE_HOME:-$HOME/.cache}/eclipse-shell/markdown-writer"
-if [ -d "$mw/.git" ]; then
+if [ $markdown_writer -eq 0 ]; then
+	:
+elif [ -d "$mw/.git" ]; then
 	git -C "$mw" fetch -q --tags || say "could not fetch markdown-writer"
 else
 	mkdir -p "$(dirname "$mw")"
 	git clone -q https://github.com/bjthompson805/markdown-writer "$mw" || say "could not fetch markdown-writer"
 fi
-if [ -d "$mw/.git" ]; then
+if [ $markdown_writer -eq 1 ] && [ -d "$mw/.git" ]; then
 	tag=$(git -C "$mw" tag --sort=-v:refname | head -1)
 	if [ "$(cat "$mw/.eclipse-installed" 2>/dev/null)" = "$tag" ] && [ -x "$HOME/.local/bin/markdown-writer" ]; then
 		:
@@ -236,12 +333,12 @@ fi
 
 # ---- start it with Hyprland --------------------------------------------------
 
-# A config that doesn't mention eclipse-shell gets a drop-in that starts it
-# (with the wallpaper daemon and PipeWire it relies on) and binds its main
-# keys where a stock config leaves them free. Full paths: ~/.local/bin need
-# not be on the compositor's PATH. A config that already runs it is left
-# alone, so a hand-written setup stays as it is.
-hypr="$HOME/.config/hypr"
+# A config that doesn't mention eclipse-shell gets a drop-in,
+# eclipse_shell.lua, that starts it (with the wallpaper daemon and PipeWire
+# it relies on) and binds its keys, the screenshot, brightness and app keys,
+# each where the config leaves it free. Full paths: ~/.local/bin need not be
+# on the compositor's PATH. A config that already runs it is left alone, so
+# a hand-written setup stays as it is.
 bin="$HOME/.local/bin/eclipse-shell"
 if ! grep -rqs --exclude='*.bak*' --exclude='*.pre-*' 'eclipse-shell' "$hypr"; then
 	mkdir -p "$hypr"
@@ -266,111 +363,70 @@ bind = SUPER SHIFT, W, exec, $bin walls
 EOF
 		say "added eclipse-shell to Hyprland's startup (~/.config/hypr/hyprland.conf)"
 	else
-		cat >"$hypr/eclipse_shell.lua" <<EOF
--- eclipse-shell: start it with the session, and its main keys. Written by
--- eclipse-shell's install.sh; edit freely (install.sh won't touch it again).
+		# Every key is bound only when nothing in the config binds it yet, so
+		# a key of the user's own is never doubled up or replaced. All
+		# checked before eclipse_shell.lua exists, so it doesn't see itself.
+		shell_keys=$(
+			bind_free "SUPER + Space"     'hl.dsp.exec_cmd(shell .. " toggle-launcher")'
+			bind_free "SUPER + D"         'hl.dsp.exec_cmd(shell .. " toggle-sidebar-left")'
+			bind_free "SUPER + ALT + D"   'hl.dsp.exec_cmd(shell .. " toggle-sidebar-right")'
+			bind_free "SUPER + Tab"       'hl.dsp.exec_cmd(shell .. " toggle-overview")'
+			bind_free "SUPER + Escape"    'hl.dsp.exec_cmd(shell .. " toggle-power")'
+			bind_free "SUPER + comma"     'hl.dsp.exec_cmd(shell .. " hub")'
+			bind_free "SUPER + K"         'hl.dsp.exec_cmd(shell .. " hub keybinds")'
+			bind_free "SUPER + W"         'hl.dsp.exec_cmd(shell .. " toggle-wallpapers")'
+			bind_free "SUPER + ALT + W"   'hl.dsp.exec_cmd(shell .. " wallpaper-next")'
+			bind_free "SUPER + SHIFT + W" 'hl.dsp.exec_cmd(shell .. " walls")'
+		)
+		# Print takes a screenshot of a region or window, Shift+Print of a
+		# monitor. Super+Alt+S does Print's, for keyboards without it (a Mac's);
+		# the stock config binds Super+S and Super+Shift+S to its scratchpad.
+		shot_keys=$(
+			bind_free "Print"           'hl.dsp.exec_cmd(shell .. " screenshot")'
+			bind_free "SUPER + ALT + S" 'hl.dsp.exec_cmd(shell .. " screenshot")'
+			bind_free "SHIFT + Print"   'hl.dsp.exec_cmd(shell .. " screenshot monitor")'
+		)
+		# XF86MonBrightnessUp/Down (Fn+F2/F1 on a Mac). The stock config runs
+		# brightnessctl for them, which is Linux-only; those binds are
+		# commented out, and these send the keys to the shell, which steps the
+		# panel through backlight(8) and shows the OSD. Not when a bind of the
+		# user's own has them.
+		stock_bright='^hl\.bind\("XF86MonBrightness(Up|Down)".*brightnessctl'
+		bright_keys=
+		if { key_binds XF86MonBrightnessUp; key_binds XF86MonBrightnessDown; } | grep -qv brightnessctl; then
+			say "XF86MonBrightnessUp/Down are bound in your Hyprland config already; left as they are"
+		else
+			bright_keys='hl.bind("XF86MonBrightnessUp",   hl.dsp.exec_cmd(shell .. " brightness up"),   { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd(shell .. " brightness down"), { locked = true, repeating = true })'
+		fi
+		# Super+Alt+C opens KCalc and Super+Alt+N markdown-writer (Alt is
+		# Option on a Mac keyboard), each when installed above.
+		app_keys=$(
+			[ $kcalc -eq 0 ] || bind_free "SUPER + ALT + C" 'hl.dsp.exec_cmd("kcalc")'
+			[ $markdown_writer -eq 0 ] || bind_free "SUPER + ALT + N" "hl.dsp.exec_cmd(\"$HOME/.local/bin/markdown-writer\")"
+		)
+		{
+			cat <<EOF
+-- eclipse-shell: starts it with the session, and binds its keys. Written by
+-- eclipse-shell's install.sh, binding only keys the config left free; edit
+-- freely (install.sh won't touch it again).
 local shell = "$bin"
 
 hl.on("hyprland.start", function()
     -- no user service manager starts PipeWire, so the session does, unless
     -- its own runtime dir has one (a PipeWire started from ssh lives in
-    -- another dir, out of the shell's reach); `test`, as exec reads a
+    -- another dir, out of the shell's reach); \`test\`, as exec reads a
     -- leading "[...]" as window rules
     hl.exec_cmd('test -S "\$XDG_RUNTIME_DIR/pipewire-0" || { pipewire & sleep 1; pipewire-pulse & }')
     hl.exec_cmd("awww-daemon")
     hl.exec_cmd(shell)
 end)
-
-hl.bind("SUPER + Space",      hl.dsp.exec_cmd(shell .. " toggle-launcher"))
-hl.bind("SUPER + D",          hl.dsp.exec_cmd(shell .. " toggle-sidebar-left"))
-hl.bind("SUPER + ALT + D",    hl.dsp.exec_cmd(shell .. " toggle-sidebar-right"))
-hl.bind("SUPER + Tab",        hl.dsp.exec_cmd(shell .. " toggle-overview"))
-hl.bind("SUPER + Escape",     hl.dsp.exec_cmd(shell .. " toggle-power"))
-hl.bind("SUPER + comma",      hl.dsp.exec_cmd(shell .. " hub"))
-hl.bind("SUPER + K",          hl.dsp.exec_cmd(shell .. " hub keybinds"))
-hl.bind("SUPER + W",          hl.dsp.exec_cmd(shell .. " toggle-wallpapers"))
-hl.bind("SUPER + ALT + W",    hl.dsp.exec_cmd(shell .. " wallpaper-next"))
-hl.bind("SUPER + SHIFT + W",  hl.dsp.exec_cmd(shell .. " walls"))
-
--- what the hub (Super + ,) changes in Hyprland: options, startup commands,
--- window rules. it writes eclipse.lua on the first change; probe for it, as
--- Hyprland shows even a pcall'd require of a missing module as a config error
-if package.searchpath == nil or package.searchpath("eclipse", package.path) then
-    pcall(require, "eclipse")
-end
 EOF
-		if [ -f "$hypr/hyprland.lua" ]; then
-			cp -p "$hypr/hyprland.lua" "$hypr/hyprland.lua.pre-eclipse"
-			printf '\n-- eclipse-shell (added by its install.sh)\nrequire("eclipse_shell")\n' >>"$hypr/hyprland.lua"
-		else
-			printf -- '-- eclipse-shell (added by its install.sh)\nrequire("eclipse_shell")\n' >"$hypr/hyprland.lua"
-		fi
-		say "added eclipse-shell to Hyprland's startup (~/.config/hypr/eclipse_shell.lua)"
-	fi
-fi
-
-# ---- screenshot keys ---------------------------------------------------------
-
-# Print takes a screenshot of a region or window, Shift+Print of a monitor.
-# They live in eclipse_capture.lua, which the screenshot toolbar's gear
-# rewrites. Written once, for a Lua config, and only when nothing in it binds
-# Print already: an existing bind is never doubled up or replaced.
-capture="$hypr/eclipse_capture.lua"
-if [ -f "$hypr/hyprland.lua" ] && [ ! -f "$capture" ]; then
-	if grep -rqsE --include='*.lua' --exclude='*.bak*' --exclude='*.pre-*' '^[^-]*hl\.bind\("([A-Z]+ \+ )*Print"' "$hypr"; then
-		say "Print is bound in your Hyprland config already; screenshot keys not added (run $bin screenshot)"
-	else
-		cat >"$capture" <<EOF
--- eclipse-shell screenshot keys. Written by install.sh; the screenshot
--- toolbar's gear rewrites the first bind when you record a new key.
-hl.bind("Print", hl.dsp.exec_cmd("$bin screenshot"))
-hl.bind("SHIFT + Print", hl.dsp.exec_cmd("$bin screenshot monitor"))
-EOF
-		cp -p "$hypr/hyprland.lua" "$hypr/hyprland.lua.pre-capture"
-		printf '\n-- eclipse-shell screenshot keys (added by its install.sh)\nrequire("eclipse_capture")\n' >>"$hypr/hyprland.lua"
-		say "bound Print and Shift+Print to the screenshot tool (~/.config/hypr/eclipse_capture.lua)"
-	fi
-fi
-
-# ---- brightness keys ---------------------------------------------------------
-
-# XF86MonBrightnessUp/Down (Fn+F2/F1 on a Mac). Hyprland's stock config runs
-# brightnessctl for them, which is Linux-only; those binds are commented out
-# and eclipse_brightness.lua sends the keys to the shell, which steps the
-# panel through backlight(8) and shows the OSD. Written once, and only when
-# nothing but brightnessctl binds the keys: a bind of the user's own is kept.
-bright="$hypr/eclipse_brightness.lua"
-stock_bright='^hl\.bind\("XF86MonBrightness(Up|Down)".*brightnessctl'
-if [ -f "$hypr/hyprland.lua" ] && [ ! -f "$bright" ]; then
-	if grep -rhsE --include='*.lua' --exclude='*.bak*' --exclude='*.pre-*' '^[^-]*hl\.bind\("XF86MonBrightness(Up|Down)"' "$hypr" | grep -vqE "$stock_bright"; then
-		say "the brightness keys are bound in your Hyprland config already; left as they are (run $bin brightness up|down)"
-	else
-		cat >"$bright" <<EOF
--- eclipse-shell brightness keys. Written by install.sh; edit freely.
-hl.bind("XF86MonBrightnessUp",   hl.dsp.exec_cmd("$bin brightness up"),   { locked = true, repeating = true })
-hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("$bin brightness down"), { locked = true, repeating = true })
-EOF
-		cp -p "$hypr/hyprland.lua" "$hypr/hyprland.lua.pre-brightness"
-		sed -i '' -E "s/($stock_bright)/-- \\1/" "$hypr/hyprland.lua"
-		printf '\n-- eclipse-shell brightness keys (added by its install.sh)\nrequire("eclipse_brightness")\n' >>"$hypr/hyprland.lua"
-		say "bound the brightness keys to the shell (~/.config/hypr/eclipse_brightness.lua)"
-	fi
-fi
-
-# ---- app keys ----------------------------------------------------------------
-
-# Super+Alt+C opens KCalc and Super+Alt+N markdown-writer (Alt is Option on
-# a Mac keyboard), both floating and centred. Written once, for a Lua config,
-# and only when nothing in it binds either key already.
-appkeys="$hypr/eclipse_apps.lua"
-if [ -f "$hypr/hyprland.lua" ] && [ ! -f "$appkeys" ]; then
-	if grep -rqsE --include='*.lua' --exclude='*.bak*' --exclude='*.pre-*' '^[^-]*hl\.bind\(("SUPER \+ ALT|mod \.\. " \+ ALT|mainMod \.\. " \+ ALT) \+ [CN]"' "$hypr"; then
-		say "Super+Alt+C or Super+Alt+N is bound in your Hyprland config already; app keys not added"
-	else
-		cat >"$appkeys" <<EOF
--- Apps. Written by eclipse-shell's install.sh; edit freely.
-hl.bind("SUPER + ALT + C", hl.dsp.exec_cmd("kcalc"))                               -- calculator (KCalc)
-hl.bind("SUPER + ALT + N", hl.dsp.exec_cmd("$HOME/.local/bin/markdown-writer"))  -- notepad (markdown-writer)
+			[ -z "$shell_keys" ] || printf '\n-- the shell\n%s\n' "$shell_keys"
+			[ -z "$shot_keys" ] || printf '\n-- screenshots\n%s\n' "$shot_keys"
+			[ -z "$bright_keys" ] || printf '\n-- screen brightness\n%s\n' "$bright_keys"
+			[ -z "$app_keys" ] || printf '\n-- apps\n%s\n' "$app_keys"
+			[ $kcalc -eq 0 ] || cat <<'EOF'
 
 hl.window_rule({
     name   = "float-kcalc",
@@ -379,6 +435,8 @@ hl.window_rule({
     size   = { 340, 460 },
     center = true,
 })
+EOF
+			[ $markdown_writer -eq 0 ] || cat <<'EOF'
 
 hl.window_rule({
     name   = "float-markdown-writer",
@@ -388,9 +446,25 @@ hl.window_rule({
     center = true,
 })
 EOF
-		cp -p "$hypr/hyprland.lua" "$hypr/hyprland.lua.pre-appkeys"
-		printf '\n-- eclipse-shell app keys (added by its install.sh)\nrequire("eclipse_apps")\n' >>"$hypr/hyprland.lua"
-		say "bound Super+Alt+C to KCalc and Super+Alt+N to markdown-writer (~/.config/hypr/eclipse_apps.lua)"
+			cat <<'EOF'
+
+-- what the hub (Super + ,) changes in Hyprland: options, startup commands,
+-- window rules. it writes eclipse_hub_settings.lua on the first change; probe
+-- for it, as Hyprland shows even a pcall'd require of a missing module as a
+-- config error
+if package.searchpath == nil or package.searchpath("eclipse_hub_settings", package.path) then
+    pcall(require, "eclipse_hub_settings")
+end
+EOF
+		} >"$hypr/eclipse_shell.lua"
+		if [ -f "$hypr/hyprland.lua" ]; then
+			cp -p "$hypr/hyprland.lua" "$hypr/hyprland.lua.pre-eclipse"
+			[ -z "$bright_keys" ] || sed -i '' -E "s/($stock_bright)/-- \\1/" "$hypr/hyprland.lua"
+			printf '\n-- eclipse-shell (added by its install.sh)\nrequire("eclipse_shell")\n' >>"$hypr/hyprland.lua"
+		else
+			printf -- '-- eclipse-shell (added by its install.sh)\nrequire("eclipse_shell")\n' >"$hypr/hyprland.lua"
+		fi
+		say "added eclipse-shell to Hyprland's startup (~/.config/hypr/eclipse_shell.lua)"
 	fi
 fi
 

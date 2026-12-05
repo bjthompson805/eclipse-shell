@@ -21,6 +21,8 @@ pub fn pill(s: f64, text: &str) -> gtk::Overlay {
 pub fn note(s: f64, text: &str, width: f64) -> gtk::Overlay {
     let label = TextStyle::new(10.0 * s, pango::Weight::Medium, CREAM).label(text);
     label.set_wrap(true);
+    // A word wider than the note, such as a long path, breaks too.
+    label.set_wrap_mode(pango::WrapMode::WordChar);
     label.set_xalign(0.0);
     label.set_size_request((width * s).round() as i32, -1);
     label.set_max_width_chars(1);
@@ -66,14 +68,28 @@ pub fn layer() -> gtk::Fixed {
 pub fn float_under(widget: &impl IsA<gtk::Widget>, layer: &gtk::Fixed, s: f64, y: f64, text: &str) {
     let text = text.to_owned();
     let layer = layer.downgrade();
-    float(widget, move |_| layer.upgrade(), s, Some(y), move || pill(s, &text));
+    float(widget, move |_| layer.upgrade(), s, Some(y), move || Some(pill(s, &text)));
 }
 
 /// Shows what `make` builds on `layer`, just below `widget` and centred on
 /// it, while the pointer is over `widget`.
 pub fn float_below(widget: &impl IsA<gtk::Widget>, layer: &gtk::Fixed, s: f64, make: impl Fn() -> gtk::Overlay + 'static) {
     let layer = layer.downgrade();
-    float(widget, move |_| layer.upgrade(), s, None, make);
+    float(widget, move |_| layer.upgrade(), s, None, move || Some(make()));
+}
+
+/// Shows an ellipsized `label`'s whole text below it while the pointer is
+/// over it, when the ellipsis has cut it short; on the window's hint layer,
+/// as [`float_label`]. Text too long for a pill wraps on a note.
+pub fn float_when_cut(label: &gtk::Label, s: f64) {
+    let weak = label.downgrade();
+    float(label, find_layer, s, None, move || {
+        let label = weak.upgrade().filter(|l| l.layout().is_ellipsized())?;
+        let text = label.text();
+        let hint = pill(s, &text);
+        let widest = 520.0 * s;
+        Some(if f64::from(hint.measure(gtk::Orientation::Horizontal, -1).1) > widest { note(s, &text, 520.0) } else { hint })
+    });
 }
 
 /// Shows `text` below `widget` (above, without room below) on its window's
@@ -81,7 +97,7 @@ pub fn float_below(widget: &impl IsA<gtk::Widget>, layer: &gtk::Fixed, s: f64, m
 /// window. A window without a [`layer`] shows nothing.
 pub fn float_label(widget: &impl IsA<gtk::Widget>, s: f64, text: &str) {
     let text = text.to_owned();
-    float(widget, find_layer, s, None, move || pill(s, &text));
+    float(widget, find_layer, s, None, move || Some(pill(s, &text)));
 }
 
 /// The hint layer in `widget`'s window.
@@ -102,8 +118,9 @@ fn find_layer(widget: &gtk::Widget) -> Option<gtk::Fixed> {
 }
 
 /// `y` is the hint's top on the layer, or None for just below the widget
-/// (or just above it, when below would run off the layer).
-fn float(widget: &impl IsA<gtk::Widget>, layer: impl Fn(&gtk::Widget) -> Option<gtk::Fixed> + 'static, s: f64, y: Option<f64>, make: impl Fn() -> gtk::Overlay + 'static) {
+/// (or just above it, when below would run off the layer). `make` may
+/// answer None, for no hint this time.
+fn float(widget: &impl IsA<gtk::Widget>, layer: impl Fn(&gtk::Widget) -> Option<gtk::Fixed> + 'static, s: f64, y: Option<f64>, make: impl Fn() -> Option<gtk::Overlay> + 'static) {
     let widget_ref = widget.as_ref().downgrade();
     let shown: Rc<RefCell<Option<(gtk::Fixed, gtk::Overlay)>>> = Rc::default();
     // A widget removed while hovered never sees the pointer leave.
@@ -122,7 +139,7 @@ fn float(widget: &impl IsA<gtk::Widget>, layer: impl Fn(&gtk::Widget) -> Option<
         let Some(widget) = widget_ref.upgrade().filter(|_| inside) else { return };
         let Some(layer) = layer(&widget) else { return };
         let Some(below) = widget.compute_point(&layer, &gtk::graphene::Point::new(widget.width() as f32 / 2.0, widget.height() as f32)) else { return };
-        let hint = make();
+        let Some(hint) = make() else { return };
         let width = f64::from(hint.measure(gtk::Orientation::Horizontal, -1).1);
         // Height for that width: a wrapped note asked for its height at no
         // particular width answers at one word per line.

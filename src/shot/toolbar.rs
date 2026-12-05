@@ -1,6 +1,5 @@
-//! The screenshot toolbar under the selection, and the capture-hotkey panel
-//! its gear opens. Both only draw what [`View`] says and report clicks as
-//! [`Action`]s; the screenshot owns the state.
+//! The screenshot toolbar under the selection. It only draws what [`View`]
+//! says and reports clicks as [`Action`]s; the screenshot owns the state.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -52,9 +51,6 @@ pub enum Action {
     Copy,
     Save,
     Upload,
-    Settings,
-    /// The hotkey panel's Record button.
-    Listen,
 }
 
 /// What the toolbar shows.
@@ -66,22 +62,14 @@ pub struct View {
     pub rough: bool,
     pub can_undo: bool,
     pub can_redo: bool,
-    pub settings_open: bool,
-    pub hotkey: String,
-    pub listening: bool,
 }
 
 pub struct Toolbar {
     pub widget: gtk::Overlay,
-    /// The hotkey panel, placed above the gear.
-    pub panel: gtk::Overlay,
     /// The hover tooltip; it goes in the Fixed last, over the rest.
     pub tip: gtk::Overlay,
-    gear: gtk::DrawingArea,
     view: Rc<RefCell<View>>,
     redraw: Vec<gtk::DrawingArea>,
-    hotkey: gtk::Label,
-    record: gtk::Label,
 }
 
 const GLASS: Rgba = Rgba::rgba8(22, 17, 11, 0.94);
@@ -340,77 +328,14 @@ impl Toolbar {
         for (name, tip, action) in [("copy", ("Copy to clipboard", "Ctrl C"), Action::Copy), ("save", ("Save to file", ""), Action::Save), ("upload", ("Upload and copy a public link (expires in 3 days)", ""), Action::Upload)] {
             row.append(&icon_button(name, tip, never.clone(), never.clone(), action));
         }
-        row.append(&separator());
-        let gear = icon_button("gear", ("Capture hotkey", ""), Rc::new(|v: &View| v.settings_open), never.clone(), Action::Settings);
-        row.append(&gear);
-        redraw.push(gear.clone());
         let widget = glass(&row, 10.0);
 
-        // The hotkey panel: the bind, and a button that records a new one.
-        let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        line.set_margin_start(10);
-        line.set_margin_end(10);
-        line.set_margin_top(8);
-        line.set_margin_bottom(8);
-        let hotkey = TextStyle::new(13.0, pango::Weight::Medium, SUBTLE).mono().label("");
-        hotkey.set_valign(gtk::Align::Center);
-        line.append(&hotkey);
-        let record = TextStyle::new(13.0, pango::Weight::Medium, SUBTLE).mono().label("Record");
-        record.set_margin_start(12);
-        record.set_margin_end(12);
-        record.set_margin_top(5);
-        record.set_margin_bottom(5);
-        let record_back = gtk::DrawingArea::new();
-        record_back.set_draw_func({
-            let view = view.clone();
-            move |_, cr, w, h| {
-                let listening = view.borrow().listening;
-                theme::rounded_rect(cr, 0.5, 0.5, f64::from(w) - 1.0, f64::from(h) - 1.0, 6.0);
-                theme::set_source(cr, if listening { theme::palette().accent } else { Rgba::rgba8(255, 255, 255, 0.06) });
-                let _ = cr.fill_preserve();
-                cr.set_line_width(1.0);
-                theme::set_source(cr, if listening { theme::palette().accent } else { Rgba::rgba8(243, 237, 225, 0.14) });
-                let _ = cr.stroke();
-            }
-        });
-        let button = gtk::Overlay::new();
-        button.set_child(Some(&record_back));
-        button.add_overlay(&record);
-        button.set_measure_overlay(&record, true);
-        button.set_cursor_from_name(Some("pointer"));
-        popout::on_hover(&button, {
-            let (tip, view, b) = (tip.clone(), view.clone(), button.downgrade());
-            move |inside| match b.upgrade() {
-                Some(b) if inside => {
-                    let text = if view.borrow().listening { "Press Esc to cancel" } else { "Record a new capture hotkey" };
-                    tip.show(b.upcast_ref(), text, "");
-                }
-                _ => tip.hide(),
-            }
-        });
-        popout::on_click(&button, {
-            let act = act.clone();
-            move || act(Action::Listen)
-        });
-        line.append(&button);
-        redraw.push(record_back);
-        let panel = glass(&line, 10.0);
-        panel.set_visible(false);
-
         let tip_widget = tip.widget.clone();
-        Rc::new(Self { widget, panel, tip: tip_widget, gear, view, redraw, hotkey, record })
+        Rc::new(Self { widget, tip: tip_widget, view, redraw })
     }
 
     pub fn update(&self, view: View) {
-        self.hotkey.set_text(&view.hotkey);
-        self.record.set_text(if view.listening { "Press a key…" } else { "Record" });
-        self.panel.set_visible(view.settings_open && self.widget.is_visible());
         *self.view.borrow_mut() = view;
         self.redraw.iter().for_each(|a| a.queue_draw());
-    }
-
-    /// The gear's centre, in the toolbar's coordinates.
-    pub fn gear_x(&self) -> f64 {
-        self.gear.compute_point(&self.widget, &gtk::graphene::Point::new(16.0, 0.0)).map_or(0.0, |p| f64::from(p.x()))
     }
 }

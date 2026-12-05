@@ -1,8 +1,8 @@
 //! What the hub changes in Hyprland: options, read live with `getoption`
 //! and evaluated at once, commands to start at login, and window rules.
 //! They're kept in `~/.config/eclipse-shell/hyprland.json`, `startup.json`
-//! and `window_rules.json`, and written out as `~/.config/hypr/eclipse.lua`,
-//! which hyprland.lua loads last.
+//! and `window_rules.json`, and written out as
+//! `~/.config/hypr/eclipse_hub_settings.lua`, which eclipse_shell.lua loads last.
 
 use std::path::PathBuf;
 
@@ -86,7 +86,7 @@ pub fn set_rules(rules: &[Rule]) {
 }
 
 fn lua_path() -> PathBuf {
-    glib::user_config_dir().join("hypr").join("eclipse.lua")
+    glib::user_config_dir().join("hypr").join("eclipse_hub_settings.lua")
 }
 
 /// The options the hub has changed, by name (`general:gaps_in`).
@@ -159,7 +159,7 @@ fn rules_lua(rules: &[Rule]) -> String {
 }
 
 fn lua(all: &Map<String, Value>, commands: &[String]) -> String {
-    let mut out = String::from("-- Written by the eclipse-shell hub (Super + ,); changes here are overwritten.\n-- Loaded last by hyprland.lua, so these win over the modules and user.lua.\n");
+    let mut out = String::from("-- Written by the eclipse-shell hub (Super + ,); changes here are overwritten.\n-- Loaded at the end of eclipse_shell.lua, so these win over the binds and rules before it.\n");
     for (name, value) in all {
         out.push_str(&format!("hl.config({})\n", table(name, value)));
     }
