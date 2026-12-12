@@ -3,7 +3,7 @@
 //!
 //! The backlight goes through backlight(8). Vibrance is a saturation shader
 //! set as Hyprland's screen_shader; 50% is the screen untouched, so no
-//! shader at all. Its value is saved and applied again at startup.
+//! shader at all. Both values are saved and applied again at startup.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -151,9 +151,13 @@ pub async fn read_brightness() -> Option<f64> {
     Some(percent / 100.0)
 }
 
+/// Sets the panel to `value` and saves it, to be set again at the next start.
 fn spawn_set(value: f64) -> Option<gio::Subprocess> {
     let dev = panel_device()?;
-    let percent = (value * 100.0).round().to_string();
+    let percent = (value * 100.0).round();
+    let _ = std::fs::create_dir_all(state_dir());
+    let _ = std::fs::write(brightness_file(), format!("{percent}\n"));
+    let percent = percent.to_string();
     gio::Subprocess::newv(&["backlight", "-f", &dev, &percent].map(std::ffi::OsStr::new), gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE).ok()
 }
 
@@ -161,6 +165,24 @@ pub fn set_brightness(value: f64) {
     if let Some(p) = spawn_set(value) {
         p.wait_async(gio::Cancellable::NONE, |_| {});
     }
+}
+
+/// At startup, sets the panel to the level last set here (or, with none
+/// saved, to the level it reports). After a boot the Apple panel driver
+/// reports a level it hasn't sent to the panel, which may be far from what's
+/// lit, so a key's step down from the reported level could brighten the
+/// screen. Setting a level makes the two agree.
+pub fn restore_brightness() {
+    let saved: Option<f64> = std::fs::read_to_string(brightness_file()).ok().and_then(|v| v.trim().parse().ok());
+    glib::spawn_future_local(async move {
+        let Some(value) = (match saved {
+            Some(percent) => Some(percent / 100.0),
+            None => read_brightness().await,
+        }) else {
+            return;
+        };
+        set_brightness(value.clamp(MIN_BRIGHTNESS, 1.0));
+    });
 }
 
 /// The brightness keys: one 5% step, never below MIN_BRIGHTNESS. Returns
@@ -179,6 +201,10 @@ fn state_dir() -> PathBuf {
 
 fn vibrance_file() -> PathBuf {
     state_dir().join("vibrance")
+}
+
+fn brightness_file() -> PathBuf {
+    state_dir().join("brightness")
 }
 
 fn saved_vibrance() -> u32 {

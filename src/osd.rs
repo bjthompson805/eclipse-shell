@@ -2,15 +2,18 @@
 //! change for a moment, such as Caps Lock turning on, then fades. It never
 //! takes a click or the keyboard and reserves no space.
 //!
-//! Levels: the volume and brightness key binds run `eclipse-shell osd
-//! volume|brightness` after making their change; the new level is read back
-//! (wpctl, backlight) and shown as a bar.
+//! Levels: the volume and brightness keys run `eclipse-shell volume
+//! up|down|mute` and `brightness up|down`, which make the change and then
+//! read the new level back (wpctl, backlight) to show as a bar. A bind that
+//! changes the level itself can run `eclipse-shell osd volume|brightness`
+//! after it.
 //!
 //! Lock keys: Hyprland runs `eclipse-shell lock-keys caps|num` as Caps Lock
-//! or Num Lock is pressed (see the user's lock_keys.lua; release binds never
-//! fire for them). FreeBSD has no LED devices to watch and Hyprland's devices
-//! report never changes, so the shell keeps the state itself: read once at
-//! startup, then flipped on every press.
+//! or Num Lock is pressed (non-consuming binds in the eclipse_shell.lua
+//! install.sh writes; release binds never fire for them). FreeBSD has no LED
+//! devices to watch and Hyprland's devices report never changes, so the
+//! shell keeps the state itself: read once at startup, then flipped on every
+//! press.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -212,11 +215,15 @@ impl Osd {
     }
 }
 
-/// Caps Lock and Num Lock on Hyprland's main keyboard.
+/// Caps Lock and Num Lock on Hyprland's main keyboard. The report says off
+/// for both even when they aren't, so Num Lock also counts as on when
+/// `input:numlock_by_default` turned it on as the keyboard attached. (Caps
+/// Lock always starts off: Hyprland doesn't inherit the console's.)
 fn lock_keys() -> Option<(bool, bool)> {
     let devices: serde_json::Value = serde_json::from_str(&hyprland::request("j/devices").ok()?).ok()?;
     let main = devices["keyboards"].as_array()?.iter().find(|k| k["main"].as_bool() == Some(true))?;
-    Some((main["capsLock"].as_bool()?, main["numLock"].as_bool()?))
+    let num_by_default = hyprland::option_json("input:numlock_by_default").and_then(|o| o["bool"].as_bool().or_else(|| o["int"].as_i64().map(|i| i != 0))).unwrap_or(false);
+    Some((main["capsLock"].as_bool()?, main["numLock"].as_bool()? || num_by_default))
 }
 
 /// The default sink's volume and mute, or the backlight (never muted), 0..1.

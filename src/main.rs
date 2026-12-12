@@ -273,6 +273,7 @@ fn start(app: &gtk::Application) -> Option<Surfaces> {
     capture::start();
     traffic::start();
     hyprland::keep(display_popout::restore);
+    display_popout::restore_brightness();
     wallpaper::resume();
     bluetooth::start();
 
@@ -534,6 +535,23 @@ fn main() -> glib::ExitCode {
                     glib::spawn_future_local(async move {
                         display_popout::step_brightness(up).await;
                         osd.level(false);
+                    });
+                }
+            }
+            // The volume keys: `volume up|down|mute` changes the default
+            // output, 5% a step and up to 100%, and shows the OSD.
+            Some("volume") => {
+                let argv: Option<&'static [&'static str]> = match args.get(2).and_then(|a| a.to_str()) {
+                    Some("up") => Some(&["wpctl", "set-volume", "-l", "1", "@DEFAULT_AUDIO_SINK@", "5%+"]),
+                    Some("down") => Some(&["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"]),
+                    Some("mute") => Some(&["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]),
+                    _ => None,
+                };
+                if let (Some(argv), Some(surfaces)) = (argv, surfaces.get()) {
+                    let osd = surfaces.osd.clone();
+                    glib::spawn_future_local(async move {
+                        audio::output(argv).await;
+                        osd.level(true);
                     });
                 }
             }

@@ -335,7 +335,8 @@ fi
 
 # A config that doesn't mention eclipse-shell gets a drop-in,
 # eclipse_shell.lua, that starts it (with the wallpaper daemon and PipeWire
-# it relies on) and binds its keys, the screenshot, brightness and app keys,
+# it relies on) and binds its keys, the screenshot, brightness, volume,
+# lock and app keys,
 # each where the config leaves it free. Full paths: ~/.local/bin need not be
 # on the compositor's PATH. A config that already runs it is left alone, so
 # a hand-written setup stays as it is.
@@ -399,6 +400,28 @@ EOF
 			bright_keys='hl.bind("XF86MonBrightnessUp",   hl.dsp.exec_cmd(shell .. " brightness up"),   { locked = true, repeating = true })
 hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd(shell .. " brightness down"), { locked = true, repeating = true })'
 		fi
+		# The volume keys. The stock config runs wpctl for them, which works
+		# but shows nothing; those binds are commented out, and these send the
+		# keys to the shell, which runs the same wpctl and shows the OSD. Not
+		# when a bind of the user's own has them.
+		stock_volume='^hl\.bind\("XF86Audio(RaiseVolume|LowerVolume|Mute)".*wpctl'
+		volume_keys=
+		if { key_binds XF86AudioRaiseVolume; key_binds XF86AudioLowerVolume; key_binds XF86AudioMute; } | grep -qv wpctl; then
+			say "XF86AudioRaiseVolume/LowerVolume/Mute are bound in your Hyprland config already; left as they are"
+		else
+			volume_keys='hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd(shell .. " volume up"),   { locked = true, repeating = true })
+hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd(shell .. " volume down"), { locked = true, repeating = true })
+hl.bind("XF86AudioMute",        hl.dsp.exec_cmd(shell .. " volume mute"), { locked = true })'
+		fi
+		# Caps Lock and Num Lock show their state in the OSD. Non-consuming,
+		# so the key still reaches the app and toggles the lock as usual.
+		lock_keys=
+		if [ -n "$(key_binds Caps_Lock)$(key_binds Num_Lock)" ]; then
+			say "Caps_Lock/Num_Lock are bound in your Hyprland config already; left as they are"
+		else
+			lock_keys='hl.bind("Caps_Lock", hl.dsp.exec_cmd(shell .. " lock-keys caps"), { locked = true, non_consuming = true, ignore_mods = true })
+hl.bind("Num_Lock",  hl.dsp.exec_cmd(shell .. " lock-keys num"),  { locked = true, non_consuming = true, ignore_mods = true })'
+		fi
 		# Super+Alt+C opens KCalc and Super+Alt+N markdown-writer (Alt is
 		# Option on a Mac keyboard), each when installed above.
 		app_keys=$(
@@ -425,6 +448,8 @@ EOF
 			[ -z "$shell_keys" ] || printf '\n-- the shell\n%s\n' "$shell_keys"
 			[ -z "$shot_keys" ] || printf '\n-- screenshots\n%s\n' "$shot_keys"
 			[ -z "$bright_keys" ] || printf '\n-- screen brightness\n%s\n' "$bright_keys"
+			[ -z "$volume_keys" ] || printf '\n-- volume\n%s\n' "$volume_keys"
+			[ -z "$lock_keys" ] || printf '\n-- caps lock and num lock\n%s\n' "$lock_keys"
 			[ -z "$app_keys" ] || printf '\n-- apps\n%s\n' "$app_keys"
 			[ $kcalc -eq 0 ] || cat <<'EOF'
 
@@ -460,6 +485,7 @@ EOF
 		if [ -f "$hypr/hyprland.lua" ]; then
 			cp -p "$hypr/hyprland.lua" "$hypr/hyprland.lua.pre-eclipse"
 			[ -z "$bright_keys" ] || sed -i '' -E "s/($stock_bright)/-- \\1/" "$hypr/hyprland.lua"
+			[ -z "$volume_keys" ] || sed -i '' -E "s/($stock_volume)/-- \\1/" "$hypr/hyprland.lua"
 			printf '\n-- eclipse-shell (added by its install.sh)\nrequire("eclipse_shell")\n' >>"$hypr/hyprland.lua"
 		else
 			printf -- '-- eclipse-shell (added by its install.sh)\nrequire("eclipse_shell")\n' >"$hypr/hyprland.lua"

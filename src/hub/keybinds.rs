@@ -201,6 +201,8 @@ fn key_name(key: &str) -> String {
         "XF86AUDIOPREV" => "Previous track",
         "XF86MONBRIGHTNESSUP" => "Brightness up",
         "XF86MONBRIGHTNESSDOWN" => "Brightness down",
+        "CAPS_LOCK" => "Caps Lock",
+        "NUM_LOCK" => "Num Lock",
         _ => "",
     };
     if !named.is_empty() {
