@@ -150,7 +150,7 @@ pub async fn read() -> Graph {
 fn device_glyph(kind: Kind, props: &serde_json::Value) -> &'static str {
     let hint = ["device.api", "device.icon-name", "node.name", "node.description"].map(|k| props[k].as_str().unwrap_or("")).join(" ").to_lowercase();
     match () {
-        _ if ["bluez", "eclipse-bt", "headphone", "headset"].iter().any(|h| hint.contains(h)) => "headphones",
+        _ if ["bluez", "eclipse-shell-bt", "headphone", "headset"].iter().any(|h| hint.contains(h)) => "headphones",
         _ if ["hdmi", "displayport"].iter().any(|h| hint.contains(h)) => "tv",
         _ if kind == Kind::Input => "mic",
         _ => "speaker",

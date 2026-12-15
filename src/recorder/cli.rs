@@ -6,7 +6,7 @@
 //! Start records the focused monitor, or a region (slurp picks one when none
 //! is given). wf-recorder runs in a process group of its own, so it outlives
 //! this command and whoever ran it. Settings come from the recorder's
-//! settings (Eclipse Recorder; env vars override). wf-recorder takes one
+//! settings (Eclipse Shell Recorder; env vars override). wf-recorder takes one
 //! audio device, so desktop audio wins when both are asked for.
 
 use std::path::{Path, PathBuf};
@@ -24,11 +24,11 @@ pub fn running() -> bool {
 }
 
 fn notify(args: &[&str]) {
-    let _ = Command::new("notify-send").arg("-a").arg("Eclipse Recorder").args(args).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let _ = Command::new("notify-send").arg("-a").arg("Eclipse Shell Recorder").args(args).stdout(Stdio::null()).stderr(Stdio::null()).status();
 }
 
 fn render_node() -> Option<String> {
-    if let Some(d) = std::env::var("ECLIPSE_SCREENRECORD_DEVICE").ok().filter(|d| !d.is_empty()) {
+    if let Some(d) = std::env::var("ECLIPSE_SHELL_SCREENRECORD_DEVICE").ok().filter(|d| !d.is_empty()) {
         return Some(d);
     }
     let mut nodes: Vec<PathBuf> = std::fs::read_dir("/dev/dri").into_iter().flatten().filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("renderD"))).collect();

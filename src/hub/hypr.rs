@@ -2,7 +2,7 @@
 //! and evaluated at once, commands to start at login, and window rules.
 //! They're kept in `~/.config/eclipse-shell/hyprland.json`, `startup.json`
 //! and `window_rules.json`, and written out as
-//! `~/.config/hypr/eclipse_hub_settings.lua`, which eclipse_shell.lua loads last.
+//! `~/.config/hypr/eclipse_shell_hub_settings.lua`, which eclipse_shell.lua loads last.
 
 use std::path::PathBuf;
 
@@ -69,7 +69,7 @@ impl Rule {
         if matching.is_empty() || effects.is_empty() {
             return None;
         }
-        Some(format!("hl.window_rule({{ name = \"eclipse-rule-{n}\", match = {{ {} }}, {} }})\n", matching.join(", "), effects.join(", ")))
+        Some(format!("hl.window_rule({{ name = \"eclipse-shell-rule-{n}\", match = {{ {} }}, {} }})\n", matching.join(", "), effects.join(", ")))
     }
 }
 
@@ -86,7 +86,7 @@ pub fn set_rules(rules: &[Rule]) {
 }
 
 fn lua_path() -> PathBuf {
-    glib::user_config_dir().join("hypr").join("eclipse_hub_settings.lua")
+    glib::user_config_dir().join("hypr").join("eclipse_shell_hub_settings.lua")
 }
 
 /// The options the hub has changed, by name (`general:gaps_in`).
@@ -236,9 +236,9 @@ mod tests {
     #[test]
     fn window_rules() {
         let nautilus = Rule { class: "org.gnome.Nautilus".into(), float: true, center: true, size: "1500x850".into(), ..Rule::default() };
-        assert_eq!(nautilus.lua(1).unwrap(), "hl.window_rule({ name = \"eclipse-rule-1\", match = { class = \"org.gnome.Nautilus\" }, float = true, center = true, size = { 1500, 850 } })\n");
+        assert_eq!(nautilus.lua(1).unwrap(), "hl.window_rule({ name = \"eclipse-shell-rule-1\", match = { class = \"org.gnome.Nautilus\" }, float = true, center = true, size = { 1500, 850 } })\n");
         let pinned = Rule { title: " Picture-in-Picture ".into(), pin: true, workspace: "2".into(), size: "big".into(), ..Rule::default() };
-        assert_eq!(pinned.lua(2).unwrap(), "hl.window_rule({ name = \"eclipse-rule-2\", match = { title = \"Picture-in-Picture\" }, pin = true, workspace = \"2\" })\n");
+        assert_eq!(pinned.lua(2).unwrap(), "hl.window_rule({ name = \"eclipse-shell-rule-2\", match = { title = \"Picture-in-Picture\" }, pin = true, workspace = \"2\" })\n");
         // Matching nothing, or doing nothing, writes nothing.
         assert!(Rule { float: true, ..Rule::default() }.lua(1).is_none());
         assert!(Rule { class: "foot".into(), ..Rule::default() }.lua(1).is_none());

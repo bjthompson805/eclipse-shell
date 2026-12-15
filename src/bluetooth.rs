@@ -1,5 +1,5 @@
 //! Bluetooth on FreeBSD's own stack: hccontrol for the adapter, links and
-//! scans, sdpcontrol to learn what a device offers, and eclipse-priv for
+//! scans, sdpcontrol to learn what a device offers, and eclipse-shell-priv for
 //! everything that writes root's config (pairing, virtual_oss audio, bthidd
 //! input, power).
 //!
@@ -18,13 +18,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-const HELPER: &str = "/usr/local/libexec/eclipse-priv";
+const HELPER: &str = "/usr/local/libexec/eclipse-shell-priv";
 const HOSTS: &str = "/etc/bluetooth/hosts";
-/// eclipse-priv's marker for an adapter that's there but switched off.
-const OFF_MARKER: &str = "/var/run/eclipse-bt.off";
+/// eclipse-shell-priv's marker for an adapter that's there but switched off.
+const OFF_MARKER: &str = "/var/run/eclipse-shell-bt.off";
 /// How long an unpaired device a scan found stays listed.
 const SEEN_FOR: Duration = Duration::from_secs(120);
-const SINK_PREFIX: &str = "eclipse-bt";
+const SINK_PREFIX: &str = "eclipse-shell-bt";
 const SINK_TICK: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Default, PartialEq)]
@@ -34,7 +34,7 @@ pub struct Status {
     pub enabled: bool,
     /// Paired devices, then unpaired ones a recent scan found; connected first.
     pub devices: Vec<Device>,
-    /// eclipse-priv is installed, so the controls can change things.
+    /// eclipse-shell-priv is installed, so the controls can change things.
     pub can_change: bool,
 }
 
@@ -305,7 +305,7 @@ fn remote_name(node: &str, address: &str) -> Option<String> {
         .filter(|n| !n.is_empty())
 }
 
-/// eclipse-priv's profile name: "bt" and the address's last six digits.
+/// eclipse-shell-priv's profile name: "bt" and the address's last six digits.
 fn profile(address: &str) -> String {
     let digits: String = address.chars().filter(|c| *c != ':').collect();
     format!("bt{}", &digits[digits.len().saturating_sub(6)..])

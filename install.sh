@@ -6,10 +6,11 @@
 #   ./install.sh              packages, build, root helper, restart the shell
 #   ./install.sh --no-system  skip packages and the root helper (build only)
 #
-# The root helper (eclipse-priv) does the few things the shell needs root for:
-# power profiles, the battery charge limit, the Wi-Fi radio and, on M5 Macs,
-# joining networks through the N1 Wi-Fi device (eclipse-n1wifi). The user may
-# run it, and only it, without a password.
+# The root helper (eclipse-shell-priv) does the few things the shell needs root for:
+# power profiles, the battery charge limit, the Wi-Fi radio (on M5 Macs,
+# joining networks through the N1 Wi-Fi device), Bluetooth and installing the
+# tools the shell runs. The user may run it, and only it, without a password.
+# It keeps its settings in /var/db/eclipse-shell/.
 #
 # It also sets up the session: D-Bus, and a ConsoleKit session for every
 # console login, which polkit needs before it lets a file manager mount a
@@ -177,15 +178,20 @@ fi
 # ---- the shell ---------------------------------------------------------------
 
 say "building eclipse-shell"
-cargo install --quiet --path "$repo" --root "$HOME/.local"
+# One build makes the shell and its root helper; only the shell goes in
+# ~/.local/bin (the helper is installed root-owned, below).
+build="$repo/target/release"
+cargo build --quiet --release --manifest-path "$repo/Cargo.toml" --target-dir "$repo/target"
+mkdir -p "$HOME/.local/bin"
+install -m 755 "$build/eclipse-shell" "$HOME/.local/bin/eclipse-shell"
 # Updates (`eclipse-shell update`, the hub's Updates page) follow this
 # checkout from the commit installed here.
 rm -f "$HOME/.local/bin/eclipse-update"
 mkdir -p "$HOME/.local/state/eclipse-shell"
 printf '%s\n' "$repo" >"$HOME/.local/state/eclipse-shell/repo"
 git -C "$repo" rev-parse HEAD >"$HOME/.local/state/eclipse-shell/installed" 2>/dev/null || :
-# Eclipse's own apps (the hub, the wallpaper browser, the recorder) for any launcher, named
-# "Eclipse ..." under the Eclipse mark. Full paths: ~/.local/bin need not be
+# Eclipse Shell's own apps (the hub, the wallpaper browser, the recorder) for any launcher,
+# named "Eclipse Shell ..." under the Eclipse Shell mark. Full paths: ~/.local/bin need not be
 # on the launcher's PATH.
 apps="$HOME/.local/share/applications"
 icons="$HOME/.local/share/icons/hicolor/scalable/apps"
@@ -231,10 +237,10 @@ fi
 
 # ---- ~/.local/bin on the user's PATH -----------------------------------------
 
-# cargo installs eclipse-shell and its tools (and other apps put theirs) in
+# eclipse-shell is installed (and other apps put theirs) in
 # ~/.local/bin, so put it on the PATH of the shells a terminal opens. Each file
 # is written once and left alone after, so it can be edited or removed.
-fish_conf="$HOME/.config/fish/conf.d/eclipse-path.fish"
+fish_conf="$HOME/.config/fish/conf.d/eclipse-shell-path.fish"
 if command -v fish >/dev/null 2>&1 && [ ! -e "$fish_conf" ]; then
 	mkdir -p "$(dirname "$fish_conf")"
 	cat >"$fish_conf" <<'EOF'
@@ -283,41 +289,39 @@ fi
 
 if [ $system -eq 1 ]; then
 	say "installing the root helper"
-	$as_root sh -s -- "$user" "$repo" "$HOME/.local/bin" <<'ROOT'
+	$as_root sh -s -- "$user" "$repo" "$build" <<'ROOT'
 set -eu
 user=$1
 repo=$2
-bin=$3
-install -o root -g wheel -m 755 "$repo/system/eclipse-priv" /usr/local/libexec/eclipse-priv
-# The N1 Wi-Fi ioctls (M5 Macs), which eclipse-priv runs as root. A root-owned
-# copy: the one cargo built is the user's to change.
-install -o root -g wheel -m 755 "$bin/eclipse-n1wifi" /usr/local/libexec/eclipse-n1wifi
-install -o root -g wheel -m 755 "$repo/system/rc.d/eclipse_power" /usr/local/etc/rc.d/eclipse_power
+build=$3
+# A root-owned copy: the one cargo built is the user's to change.
+install -o root -g wheel -m 755 "$build/eclipse-shell-priv" /usr/local/libexec/eclipse-shell-priv
+install -o root -g wheel -m 755 "$repo/system/rc.d/eclipse_shell_power" /usr/local/etc/rc.d/eclipse_shell_power
 
 # The sudo rule, checked before it goes live.
 rule=/usr/local/etc/sudoers.d/eclipse-shell
 if [ -d /usr/local/etc/sudoers.d ]; then
-	printf '%s ALL=(root) NOPASSWD: /usr/local/libexec/eclipse-priv\n' "$user" >"$rule.new"
+	printf '%s ALL=(root) NOPASSWD: /usr/local/libexec/eclipse-shell-priv\n' "$user" >"$rule.new"
 	chmod 440 "$rule.new"
 	visudo -cf "$rule.new" >/dev/null
 	mv -f "$rule.new" "$rule"
 fi
 # doas, if that's what this system uses.
-if [ -f /usr/local/etc/doas.conf ] && ! grep -q 'eclipse-priv' /usr/local/etc/doas.conf; then
-	printf 'permit nopass %s as root cmd /usr/local/libexec/eclipse-priv\n' "$user" >>/usr/local/etc/doas.conf
+if [ -f /usr/local/etc/doas.conf ] && ! grep -q 'eclipse-shell-priv' /usr/local/etc/doas.conf; then
+	printf 'permit nopass %s as root cmd /usr/local/libexec/eclipse-shell-priv\n' "$user" >>/usr/local/etc/doas.conf
 fi
 
 # Find out whether there is a charge limit (again on every install: a newer
 # kernel may have added one; only the "supported" setting changes).
-/usr/local/libexec/eclipse-priv charge-limit probe || :
-sysrc -q eclipse_power_enable=YES >/dev/null
+/usr/local/libexec/eclipse-shell-priv charge-limit probe || :
+sysrc -q eclipse_shell_power_enable=YES >/dev/null
 
 # The session. Polkit lets a file manager mount a drive (through bsdisks)
 # without a password only in an active local session, which ConsoleKit
 # tracks; pam_ck_connector registers one for each console login.
 sysrc -q dbus_enable=YES >/dev/null
 if ! grep -q pam_ck_connector /etc/pam.d/login; then
-	cp -p /etc/pam.d/login /etc/pam.d/login.pre-eclipse
+	cp -p /etc/pam.d/login /etc/pam.d/login.pre-eclipse-shell
 	printf 'session\t\toptional\t/usr/local/lib/pam_ck_connector.so\n' >>/etc/pam.d/login
 	echo "  added a ConsoleKit session to console logins (/etc/pam.d/login)"
 fi
@@ -344,7 +348,7 @@ bin="$HOME/.local/bin/eclipse-shell"
 if ! grep -rqs --exclude='*.bak*' --exclude='*.pre-*' 'eclipse-shell' "$hypr"; then
 	mkdir -p "$hypr"
 	if [ -f "$hypr/hyprland.conf" ] && [ ! -f "$hypr/hyprland.lua" ]; then
-		cp -p "$hypr/hyprland.conf" "$hypr/hyprland.conf.pre-eclipse"
+		cp -p "$hypr/hyprland.conf" "$hypr/hyprland.conf.pre-eclipse-shell"
 		cat >>"$hypr/hyprland.conf" <<EOF
 
 # eclipse-shell (added by its install.sh)
@@ -474,16 +478,16 @@ EOF
 			cat <<'EOF'
 
 -- what the hub (Super + ,) changes in Hyprland: options, startup commands,
--- window rules. it writes eclipse_hub_settings.lua on the first change; probe
+-- window rules. it writes eclipse_shell_hub_settings.lua on the first change; probe
 -- for it, as Hyprland shows even a pcall'd require of a missing module as a
 -- config error
-if package.searchpath == nil or package.searchpath("eclipse_hub_settings", package.path) then
-    pcall(require, "eclipse_hub_settings")
+if package.searchpath == nil or package.searchpath("eclipse_shell_hub_settings", package.path) then
+    pcall(require, "eclipse_shell_hub_settings")
 end
 EOF
 		} >"$hypr/eclipse_shell.lua"
 		if [ -f "$hypr/hyprland.lua" ]; then
-			cp -p "$hypr/hyprland.lua" "$hypr/hyprland.lua.pre-eclipse"
+			cp -p "$hypr/hyprland.lua" "$hypr/hyprland.lua.pre-eclipse-shell"
 			[ -z "$bright_keys" ] || sed -i '' -E "s/($stock_bright)/-- \\1/" "$hypr/hyprland.lua"
 			[ -z "$volume_keys" ] || sed -i '' -E "s/($stock_volume)/-- \\1/" "$hypr/hyprland.lua"
 			printf '\n-- eclipse-shell (added by its install.sh)\nrequire("eclipse_shell")\n' >>"$hypr/hyprland.lua"

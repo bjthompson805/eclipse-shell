@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Eclipse Recorder
+Name=Eclipse Shell Recorder
 GenericName=Screen Recorder
 Comment=Part of Eclipse Shell: record the screen, and the settings and recordings behind it
 Exec=eclipse-shell recorder

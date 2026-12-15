@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Eclipse Walls
+Name=Eclipse Shell Walls
 GenericName=Wallpaper Browser
 Comment=Part of Eclipse Shell: find, preview, download and tune wallpapers, live ones included
 Exec=eclipse-shell walls

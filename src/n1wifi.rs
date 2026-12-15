@@ -6,7 +6,7 @@
 //!
 //! Status and the scan list are open to anyone and a scan to wheel and
 //! operator; joining, disconnecting and the radio need root, so the shell asks
-//! eclipse-priv, which runs the eclipse-n1wifi helper (src/bin/).
+//! eclipse-shell-priv (src/bin/eclipse-shell-priv/), which shares this file.
 
 use std::fs::File;
 use std::io;
@@ -167,8 +167,8 @@ impl Device {
     }
 }
 
-/// Lower-case hex, the form SSIDs and keys travel in between the shell,
-/// eclipse-priv and the helper.
+/// Lower-case hex, the form SSIDs and keys travel in between the shell and
+/// eclipse-shell-priv.
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

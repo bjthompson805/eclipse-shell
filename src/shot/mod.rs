@@ -609,7 +609,7 @@ impl Shot {
             cr.rectangle(sel.x + hx * (sel.w - 8.0), sel.y + hy * (sel.h - 8.0), 8.0, 8.0);
         }
         let _ = cr.fill();
-        let label = format!("eclipse \u{b7} {}\u{d7}{}", sel.w.round(), sel.h.round());
+        let label = format!("eclipse-shell \u{b7} {}\u{d7}{}", sel.w.round(), sel.h.round());
         let layout = pangocairo::functions::create_layout(cr);
         layout.set_font_description(Some(&TextStyle::new(13.0, pango::Weight::Medium, accent).mono().font()));
         layout.set_text(&label);
@@ -1125,7 +1125,7 @@ fn encode_png(pixels: &[u8], w: i32, h: i32, stride: usize) -> Option<Vec<u8>> {
     }
     let pixbuf = gtk::gdk_pixbuf::Pixbuf::from_bytes(&glib::Bytes::from_owned(rgb), gtk::gdk_pixbuf::Colorspace::Rgb, false, 8, w, h, w * 3);
     let png = pixbuf.save_to_bufferv("png", &[("compression", "3")]).ok();
-    if std::env::var_os("ECLIPSE_SHOT_TIMING").is_some() {
+    if std::env::var_os("ECLIPSE_SHELL_SHOT_TIMING").is_some() {
         eprintln!("eclipse-shell screenshot: {w}x{h} PNG in {:?}, {} bytes", started.elapsed(), png.as_ref().map_or(0, Vec::len));
     }
     png

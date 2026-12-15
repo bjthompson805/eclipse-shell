@@ -55,7 +55,7 @@ pub fn framed(s: f64, label: &gtk::Label, pad_x: f64, pad_y: f64) -> gtk::Overla
     pill
 }
 
-const LAYER_NAME: &str = "eclipse-hints";
+const LAYER_NAME: &str = "eclipse-shell-hints";
 
 /// A layer, laid over a whole window, that hints float on. It never takes
 /// the pointer.

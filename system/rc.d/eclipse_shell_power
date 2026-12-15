@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# PROVIDE: eclipse_power
+# PROVIDE: eclipse_shell_power
 # REQUIRE: LOGIN powerd
 # KEYWORD: shutdown
 #
@@ -12,22 +12,22 @@
 
 . /etc/rc.subr
 
-name=eclipse_power
-rcvar=eclipse_power_enable
+name=eclipse_shell_power
+rcvar=eclipse_shell_power_enable
 start_cmd="${name}_start"
 stop_cmd="${name}_stop"
 
-eclipse_power_start()
+eclipse_shell_power_start()
 {
-	/usr/local/libexec/eclipse-priv power-profile apply || :
-	/usr/local/libexec/eclipse-priv charge-limit apply || :
+	/usr/local/libexec/eclipse-shell-priv power-profile apply || :
+	/usr/local/libexec/eclipse-shell-priv charge-limit apply || :
 }
 
-eclipse_power_stop()
+eclipse_shell_power_stop()
 {
-	/usr/local/libexec/eclipse-priv charge-limit release || :
+	/usr/local/libexec/eclipse-shell-priv charge-limit release || :
 }
 
 load_rc_config $name
-: "${eclipse_power_enable:=NO}"
+: "${eclipse_shell_power_enable:=NO}"
 run_rc_command "$1"

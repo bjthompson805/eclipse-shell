@@ -3,8 +3,8 @@
 //! draw, capacity and health.
 //!
 //! Readings come from `acpiconf -i 0`, rc.conf's powerd settings and the
-//! charge-limit file eclipse-priv keeps. Changes go through eclipse-priv (see
-//! system/), and the card is rebuilt from fresh readings once each finishes.
+//! charge-limit file eclipse-shell-priv keeps. Changes go through eclipse-shell-priv (see
+//! src/bin/eclipse-shell-priv/), and the card is rebuilt from fresh readings once each finishes.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -19,8 +19,8 @@ use crate::popout::{self, Anchor, Popout};
 use crate::theme::{self, Rgba, TextStyle, BRIGHT, CREAM, FAINT, FLAME, ICON_DIM, SUBTLE};
 
 const NAMESPACE: &str = "eclipse-shell-battery";
-const HELPER: &str = "/usr/local/libexec/eclipse-priv";
-const LIMIT_STATE: &str = "/var/db/eclipse-charge-limit";
+const HELPER: &str = "/usr/local/libexec/eclipse-shell-priv";
+const LIMIT_STATE: &str = "/var/db/eclipse-shell/charge-limit";
 const TICK: Duration = Duration::from_secs(5);
 const LIMIT_STEP: u32 = 5;
 const LOW: u32 = 20;
@@ -35,7 +35,7 @@ pub(crate) enum Profile {
 impl Profile {
     const ALL: [Profile; 3] = [Profile::Saver, Profile::Balanced, Profile::Performance];
 
-    /// The powerd flags eclipse-priv writes for each profile. Each profile behaves the same on
+    /// The powerd flags eclipse-shell-priv writes for each profile. Each profile behaves the same on
     /// AC and on battery: the profile, not the power source, picks the policy.
     fn flags(self) -> &'static str {
         match self {
@@ -97,7 +97,7 @@ struct Reading {
     health: Option<u32>,
     profile: Option<Profile>,
     limit: Option<ChargeLimit>,
-    /// eclipse-priv is installed, so the controls can change things.
+    /// eclipse-shell-priv is installed, so the controls can change things.
     can_change: bool,
 }
 
@@ -181,7 +181,7 @@ impl BatteryPopout {
         self.popout.set_content(&popout::card(&self.body(s, &reading)));
     }
 
-    /// Runs eclipse-priv with `args`, then reads everything again.
+    /// Runs eclipse-shell-priv with `args`, then reads everything again.
     fn change(self: &Rc<Self>, args: Vec<String>) {
         if self.busy.replace(true) {
             return;
@@ -195,7 +195,7 @@ impl BatteryPopout {
                 if let Ok((_, Some(err))) = p.communicate_utf8_future(None).await
                     && !err.trim().is_empty()
                 {
-                    eprintln!("eclipse-shell: eclipse-priv: {}", err.trim());
+                    eprintln!("eclipse-shell: eclipse-shell-priv: {}", err.trim());
                 }
             }
             battery.busy.set(false);
@@ -413,7 +413,7 @@ async fn read_smc(profile: Option<Profile>) -> Option<Reading> {
     })
 }
 
-/// The charge limit, when eclipse-priv knows the battery supports one.
+/// The charge limit, when eclipse-shell-priv knows the battery supports one.
 fn read_limit() -> Option<ChargeLimit> {
     let text = std::fs::read_to_string(LIMIT_STATE).ok()?;
     let settings: HashMap<&str, &str> = text.lines().filter_map(|l| l.split_once(' ')).collect();

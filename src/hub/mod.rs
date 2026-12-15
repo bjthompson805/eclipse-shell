@@ -273,7 +273,7 @@ impl Hub {
         let (sw, sh) = monitor.as_ref().map_or((1920, 1080), |m| (m.geometry().width(), m.geometry().height()));
         let s = config::bar_scale(sh);
         let (ww, wh) = ((f64::from(sw) * 0.62).min(1180.0) as i32, (f64::from(sh) * 0.72).min(860.0) as i32);
-        hyprland::eval(&format!("hl.window_rule({{ name = \"eclipse-hub\", match = {{ class = \"^({APP_ID})$\" }}, float = true, size = {{ {ww}, {wh} }}, center = true }})"));
+        hyprland::eval(&format!("hl.window_rule({{ name = \"eclipse-shell-hub\", match = {{ class = \"^({APP_ID})$\" }}, float = true, size = {{ {ww}, {wh} }}, center = true }})"));
 
         let window = gtk::ApplicationWindow::builder().application(app).title("Hub").default_width(ww).default_height(wh).decorated(false).css_classes(["eclipse-shell"]).build();
         let px = |v: f64| (v * s).round() as i32;
@@ -1175,7 +1175,7 @@ impl Hub {
             self.footer.remove(&c);
         }
         if self.query.borrow().is_empty() && matches!(self.page.get(), Page::Startup | Page::Rules) {
-            let status = TextStyle::new(10.0 * s, pango::Weight::Medium, FAINT).label("Kept in ~/.config/hypr/eclipse_hub_settings.lua with the hub's other Hyprland changes.");
+            let status = TextStyle::new(10.0 * s, pango::Weight::Medium, FAINT).label("Kept in ~/.config/hypr/eclipse_shell_hub_settings.lua with the hub's other Hyprland changes.");
             popout::fill(&status);
             self.footer.append(&status);
             return;
@@ -1189,7 +1189,7 @@ impl Hub {
         }
         if self.query.borrow().is_empty() && matches!(self.page.get(), Page::Windows | Page::Input) {
             let changed = !hypr::overrides().is_empty();
-            let status = TextStyle::new(10.0 * s, pango::Weight::Medium, FAINT).label("Changes apply at once and are kept in ~/.config/hypr/eclipse_hub_settings.lua.");
+            let status = TextStyle::new(10.0 * s, pango::Weight::Medium, FAINT).label("Changes apply at once and are kept in ~/.config/hypr/eclipse_shell_hub_settings.lua.");
             popout::fill(&status);
             status.set_valign(gtk::Align::Center);
             self.footer.append(&status);

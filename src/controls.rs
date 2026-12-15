@@ -38,7 +38,7 @@ const WIDTH: f64 = 410.0;
 const POLL: Duration = Duration::from_secs(2);
 /// A toggle's change shows up in its state after about this long.
 const SETTLE: Duration = Duration::from_millis(700);
-const HELPER: &str = "/usr/local/libexec/eclipse-priv";
+const HELPER: &str = "/usr/local/libexec/eclipse-shell-priv";
 /// Toggles in a row; more wrap behind the chevron.
 const PER_ROW: usize = 5;
 /// The apps row: glyph, name, and the eclipse-shell command that opens it.
@@ -438,7 +438,7 @@ impl Controls {
         holder.append(&boxed);
     }
 
-    /// The apps row: Eclipse's own apps, launched with the sidebar closed
+    /// The apps row: Eclipse Shell's own apps, launched with the sidebar closed
     /// first, so a screenshot doesn't catch it.
     fn apps(self: &Rc<Self>, s: f64) -> gtk::Box {
         let px = |v: f64| (v * s).round() as i32;

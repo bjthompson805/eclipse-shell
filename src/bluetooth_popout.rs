@@ -5,7 +5,7 @@
 //!
 //! Readings come from src/bluetooth.rs every couple of seconds while the card
 //! is open (every second during a scan, as names trickle in). Every change is
-//! a few seconds of SDP and eclipse-priv, so one runs at a time.
+//! a few seconds of SDP and eclipse-shell-priv, so one runs at a time.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

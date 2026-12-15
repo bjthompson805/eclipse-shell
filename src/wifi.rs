@@ -6,7 +6,7 @@
 //! M5 Macs have no wlan and no supplicant: the N1's firmware joins networks
 //! itself and the host sees an Ethernet interface, n1w0, driven through
 //! /dev/n1wifi (src/n1wifi.rs). When that device exists it's used instead;
-//! joins go through eclipse-priv, which keeps the known networks' keys.
+//! joins go through eclipse-shell-priv, which keeps the known networks' keys.
 //!
 //! Everything here blocks; callers run it off the main thread.
 
@@ -22,9 +22,9 @@ use crate::n1wifi;
 const CONTROL_DIR: &str = "/var/run/wpa_supplicant";
 const REPLY_WAIT: Duration = Duration::from_secs(5);
 const JOIN_WAIT: Duration = Duration::from_secs(30);
-const HELPER: &str = "/usr/local/libexec/eclipse-priv";
-/// eclipse-priv's known N1 networks, one root-only key file per SSID in hex.
-const N1_KEYS: &str = "/var/db/eclipse-wifi";
+const HELPER: &str = "/usr/local/libexec/eclipse-shell-priv";
+/// eclipse-shell-priv's known N1 networks, one root-only key file per SSID in hex.
+const N1_KEYS: &str = "/var/db/eclipse-shell/wifi";
 const LOADER_CONF: &str = "/boot/loader.conf";
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
@@ -439,9 +439,9 @@ fn n1_scan() -> Result<(), String> {
     }
 }
 
-/// Joins through eclipse-priv: a known network with its stored key, a new
+/// Joins through eclipse-shell-priv: a known network with its stored key, a new
 /// one with the PMK derived here, so the passphrase never leaves the shell.
-/// eclipse-priv waits for the outcome and starts DHCP.
+/// eclipse-shell-priv waits for the outcome and starts DHCP.
 fn n1_connect(ssid: &str, password: Option<&str>) -> Result<(), String> {
     if !(1..=32).contains(&ssid.len()) {
         return Err("An SSID is 1 to 32 bytes".into());
@@ -491,7 +491,7 @@ fn pmk(passphrase: &str, ssid: &str) -> Result<[u8; 32], String> {
     Ok(key)
 }
 
-/// Runs eclipse-priv through sudo, with `input` on its stdin (keys never go
+/// Runs eclipse-shell-priv through sudo, with `input` on its stdin (keys never go
 /// in argv); its last line of stderr is the error.
 fn privileged(args: &[&str], input: Option<&str>) -> Result<(), String> {
     let mut child = Command::new("sudo")
@@ -506,13 +506,13 @@ fn privileged(args: &[&str], input: Option<&str>) -> Result<(), String> {
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         let _ = writeln!(stdin, "{input}");
     }
-    let out = child.wait_with_output().map_err(|e| format!("eclipse-priv: {e}"))?;
+    let out = child.wait_with_output().map_err(|e| format!("eclipse-shell-priv: {e}"))?;
     if out.status.success() {
         return Ok(());
     }
     let err = String::from_utf8_lossy(&out.stderr);
-    let why = err.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("eclipse-priv failed");
-    // No sudo rule, or an older eclipse-priv (usage, exit 2) or no helper (127).
+    let why = err.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("eclipse-shell-priv failed");
+    // No sudo rule, or an older eclipse-shell-priv (usage, exit 2) or no helper (127).
     if why.starts_with("sudo:") || matches!(out.status.code(), Some(2 | 127)) {
         return Err("Run install.sh to manage Wi-Fi".into());
     }

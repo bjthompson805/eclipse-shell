@@ -33,7 +33,7 @@ n=$(timeout 2 hccontrol read_node_list 2>/dev/null | awk 'NR==2{print $1}')
 if [ -n "$n" ]; then
     echo 'bt=1'
     printf 'btconn=%s\n' "$(timeout 2 hccontrol -n "$n" read_connection_list 2>/dev/null | grep -c ' OPEN')"
-elif [ -f /var/run/eclipse-bt.off ]; then
+elif [ -f /var/run/eclipse-shell-bt.off ]; then
     echo 'btoff=1'
 fi
 # Sourced as rc does: sysrc would fork a dozen helpers every poll.

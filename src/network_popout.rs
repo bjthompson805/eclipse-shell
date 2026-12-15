@@ -9,7 +9,7 @@
 //! Readings come from src/wifi.rs every few seconds while the card is open,
 //! with a fresh scan now and then. The card is only rebuilt when what it lists
 //! changes; signal and addresses are updated in place, so a password being
-//! typed survives. The radio goes through eclipse-priv (see system/).
+//! typed survives. The radio goes through eclipse-shell-priv (see src/bin/eclipse-shell-priv/).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -24,7 +24,7 @@ use crate::theme::{self, TextStyle, CREAM, FAINT, FLAME, ICON_DIM, SUBTLE};
 use crate::wifi::{self, Network, Status};
 
 const NAMESPACE: &str = "eclipse-shell-network";
-const HELPER: &str = "/usr/local/libexec/eclipse-priv";
+const HELPER: &str = "/usr/local/libexec/eclipse-shell-priv";
 const TICK: Duration = Duration::from_secs(3);
 /// A connected supplicant doesn't rescan by itself, so rescan every this many ticks.
 const SCAN_EVERY: u32 = 7;
@@ -55,7 +55,7 @@ pub struct NetworkPopout {
     /// The last join that failed, and why.
     failure: RefCell<Option<(String, String)>>,
     scanning: Cell<bool>,
-    /// Turning the radio on or off failed, most likely for want of eclipse-priv.
+    /// Turning the radio on or off failed, most likely for want of eclipse-shell-priv.
     radio_failed: Cell<bool>,
 }
 

@@ -1,4 +1,4 @@
-//! Eclipse Recorder, `eclipse-shell recorder`: the recorder's own app. The
+//! Eclipse Shell Recorder, `eclipse-shell recorder`: the recorder's own app. The
 //! settings behind every recording (framerate, quality, codec, encoder),
 //! which encoder this machine will use, a Record button, and every
 //! recording with play, folder and trash. Settings save as they change.
@@ -53,7 +53,7 @@ impl Recorder {
         let (sw, sh) = monitor.as_ref().map_or((1920, 1080), |m| (m.geometry().width(), m.geometry().height()));
         let s = config::bar_scale(sh);
         let (ww, wh) = ((f64::from(sw) * 0.42).min(720.0) as i32, (f64::from(sh) * 0.72).min(820.0) as i32);
-        hyprland::eval(&format!("hl.window_rule({{ name = \"eclipse-recorder\", match = {{ class = \"^({APP_ID})$\" }}, float = true, size = {{ {ww}, {wh} }}, center = true }})"));
+        hyprland::eval(&format!("hl.window_rule({{ name = \"eclipse-shell-recorder\", match = {{ class = \"^({APP_ID})$\" }}, float = true, size = {{ {ww}, {wh} }}, center = true }})"));
         let window = gtk::ApplicationWindow::builder().application(app).title("Recorder").default_width(ww).default_height(wh).decorated(false).css_classes(["eclipse-shell"]).build();
         let px = |v: f64| (v * s).round() as i32;
 
@@ -76,7 +76,7 @@ impl Recorder {
         top.append(&mark::mark(18.0 * s));
         let title = TextStyle::new(15.0 * s, pango::Weight::Bold, BRIGHT).label("Recorder");
         top.append(&title);
-        let what = TextStyle::new(10.5 * s, pango::Weight::Medium, DIM).label("Eclipse");
+        let what = TextStyle::new(10.5 * s, pango::Weight::Medium, DIM).label("Eclipse Shell");
         what.set_valign(gtk::Align::Baseline);
         what.set_hexpand(true);
         what.set_xalign(0.0);

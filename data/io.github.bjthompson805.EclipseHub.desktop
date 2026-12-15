@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Eclipse Hub
+Name=Eclipse Shell Hub
 GenericName=Eclipse Shell Settings
 Comment=Part of Eclipse Shell: settings for the bar, launcher, windows, keybinds and updates
 Exec=eclipse-shell hub

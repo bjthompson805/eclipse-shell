@@ -7,7 +7,7 @@
 //!   eclipse-shell update                   boot environment, git pull, install.sh
 //!   eclipse-shell update rollback <be>     boot a pre-update boot environment next
 //!
-//! A run publishes its progress to $XDG_RUNTIME_DIR/eclipse-update.json, which
+//! A run publishes its progress to $XDG_RUNTIME_DIR/eclipse-shell-update.json, which
 //! the hub's Updates page shows. It runs in a terminal so sudo can prompt.
 
 use std::path::{Path, PathBuf};
@@ -90,7 +90,7 @@ pub struct Run {
 }
 
 fn run_file() -> PathBuf {
-    glib::user_runtime_dir().join("eclipse-update.json")
+    glib::user_runtime_dir().join("eclipse-shell-update.json")
 }
 
 /// The run file's text, to tell when it changes.
@@ -123,15 +123,15 @@ pub fn run(text: &str) -> Option<Run> {
 /// Terminals to run an update in, first found wins, each with the flags
 /// that set its class and run a command.
 const TERMINALS: &[(&str, &[&str])] = &[
-    ("foot", &["--app-id", TERMINAL_CLASS, "--title", "Eclipse update", "--"]),
-    ("kitty", &["--class", TERMINAL_CLASS, "--title", "Eclipse update", "--"]),
-    ("alacritty", &["--class", TERMINAL_CLASS, "--title", "Eclipse update", "-e"]),
-    ("xterm", &["-class", TERMINAL_CLASS, "-T", "Eclipse update", "-e"]),
+    ("foot", &["--app-id", TERMINAL_CLASS, "--title", "Eclipse Shell update", "--"]),
+    ("kitty", &["--class", TERMINAL_CLASS, "--title", "Eclipse Shell update", "--"]),
+    ("alacritty", &["--class", TERMINAL_CLASS, "--title", "Eclipse Shell update", "-e"]),
+    ("xterm", &["-class", TERMINAL_CLASS, "-T", "Eclipse Shell update", "-e"]),
 ];
 
 /// The update terminal's class. It floats: tiled, it opened behind the
 /// floating hub that started it.
-const TERMINAL_CLASS: &str = "eclipse-update";
+const TERMINAL_CLASS: &str = "eclipse-shell-update";
 
 /// Runs the update, then waits for a key so its output can be read.
 const WRAPPER: &str = "\"$0\" update; printf '\\nPress any key to close.'; stty -icanon -echo min 1 2>/dev/null; dd bs=1 count=1 >/dev/null 2>&1";
@@ -143,7 +143,7 @@ pub fn start() -> std::io::Result<()> {
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no terminal found (foot, kitty, alacritty or xterm)"));
     };
     let exe = crate::exe()?;
-    crate::hyprland::eval(&format!("hl.window_rule({{ name = \"eclipse-update\", match = {{ class = \"^({TERMINAL_CLASS})$\" }}, float = true, size = {{ 1000, 620 }}, center = true }})"));
+    crate::hyprland::eval(&format!("hl.window_rule({{ name = \"eclipse-shell-update\", match = {{ class = \"^({TERMINAL_CLASS})$\" }}, float = true, size = {{ 1000, 620 }}, center = true }})"));
     Command::new(terminal).args(*flags).args(["sh", "-c", WRAPPER]).arg(exe).process_group(0).stdin(std::process::Stdio::null()).spawn().map(|_| ())
 }
 
@@ -198,7 +198,7 @@ fn update() -> glib::ExitCode {
 
     p.set("snapshot", "running");
     p.publish("running", "Snapshotting", "");
-    let be = format!("eclipse-pre-update-{}", glib::DateTime::now_local().and_then(|d| d.format("%Y%m%d-%H%M%S")).map(|s| s.to_string()).unwrap_or_default());
+    let be = format!("eclipse-shell-pre-update-{}", glib::DateTime::now_local().and_then(|d| d.format("%Y%m%d-%H%M%S")).map(|s| s.to_string()).unwrap_or_default());
     p.say(format!("creating boot environment {be}"));
     if Command::new(as_root()).args(["bectl", "create", &be]).status().is_ok_and(|s| s.success()) {
         p.snapshot = be;

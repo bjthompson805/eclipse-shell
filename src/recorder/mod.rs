@@ -9,7 +9,7 @@
 //!   before a recording, the timer and stop during one.
 //! - [`deck`]: the right sidebar's Record tab: record or stop, and every
 //!   recording.
-//! - [`app`]: Eclipse Recorder, the settings and every recording.
+//! - [`app`]: Eclipse Shell Recorder, the settings and every recording.
 
 pub mod app;
 pub mod cli;
@@ -33,7 +33,7 @@ pub const RED: Rgba = Rgba::rgb8(0xe2, 0x4b, 0x3f);
 
 // ---- settings ----------------------------------------------------------------
 
-/// What every recording uses; Eclipse Recorder edits it.
+/// What every recording uses; Eclipse Shell Recorder edits it.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -56,11 +56,11 @@ fn settings_path() -> PathBuf {
     glib::user_config_dir().join("eclipse-shell").join("recording.json")
 }
 
-/// The saved settings; ECLIPSE_SCREENRECORD_FPS, _QUALITY, _CODEC and
+/// The saved settings; ECLIPSE_SHELL_SCREENRECORD_FPS, _QUALITY, _CODEC and
 /// _ENCODER override them.
 pub fn settings() -> Settings {
     let mut s: Settings = std::fs::read_to_string(settings_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    let env = |k: &str| std::env::var(format!("ECLIPSE_SCREENRECORD_{k}")).ok().filter(|v| !v.is_empty());
+    let env = |k: &str| std::env::var(format!("ECLIPSE_SHELL_SCREENRECORD_{k}")).ok().filter(|v| !v.is_empty());
     if let Some(v) = env("FPS").and_then(|v| v.parse().ok()) {
         s.fps = v;
     }
