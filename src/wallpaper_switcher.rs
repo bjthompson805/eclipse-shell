@@ -457,6 +457,22 @@ impl WallpaperSwitcher {
         strip.set_margin_bottom(px(8.0));
         let scroller = gtk::ScrolledWindow::builder().vscrollbar_policy(gtk::PolicyType::Never).hscrollbar_policy(gtk::PolicyType::Automatic).child(&strip).width_request(pw as i32).build();
         column.append(&scroller);
+        // The wheel moves the strip along, whichever way it turns. Before the
+        // scroller, which would only take a sideways one.
+        let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
+        wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let notch = (TILE_W + TILE_GAP) * s;
+        wheel.connect_scroll({
+            let scroller = scroller.clone();
+            move |wheel, dx, dy| {
+                // A wheel counts notches, a touchpad px.
+                let by = if wheel.unit() == gdk::ScrollUnit::Wheel { notch } else { 1.0 };
+                let adj = scroller.hadjustment();
+                adj.set_value((adj.value() + (dx - dy) * by).clamp(adj.lower(), adj.upper() - adj.page_size()));
+                glib::Propagation::Stop
+            }
+        });
+        scroller.add_controller(wheel);
 
         let foot = gtk::Box::new(gtk::Orientation::Horizontal, px(8.0));
         let folder = TextStyle::new(9.5 * s, pango::Weight::Medium, FAINT).mono().label(&wallpaper::dir().display().to_string().replace(&glib::home_dir().display().to_string(), "~"));

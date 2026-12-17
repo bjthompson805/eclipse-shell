@@ -60,16 +60,14 @@ pub fn is_video(path: &Path) -> bool {
     has_extension(path, VIDEO_EXTENSIONS)
 }
 
-/// Every image in [`dir`], then every clip in [`live_dir`], each by name.
+/// Every image in [`dir`] and every clip in [`live_dir`], newest first by
+/// the file's modification time (by name where those match).
 pub fn list() -> Vec<PathBuf> {
-    let read = |dir: PathBuf, kinds: &[&str]| {
-        let mut out: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().filter_map(|e| e.ok().map(|e| e.path())).filter(|p| has_extension(p, kinds)).collect();
-        out.sort();
-        out
-    };
-    let mut all = read(dir(), EXTENSIONS);
-    all.extend(read(live_dir(), VIDEO_EXTENSIONS));
-    all
+    let read = |dir: PathBuf, kinds: &'static [&'static str]| std::fs::read_dir(dir).into_iter().flatten().filter_map(|e| e.ok().map(|e| e.path())).filter(move |p| has_extension(p, kinds));
+    let mut all: Vec<(Option<std::time::SystemTime>, PathBuf)> =
+        read(dir(), EXTENSIONS).chain(read(live_dir(), VIDEO_EXTENSIONS)).map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).ok(), p)).collect();
+    all.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    all.into_iter().map(|(_, p)| p).collect()
 }
 
 /// Hyprland's own wallpapers, the ones it draws when nothing covers it, so
