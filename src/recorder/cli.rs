@@ -154,11 +154,34 @@ fn pactl(what: &str) -> Option<String> {
     (out.status.success() && !name.is_empty()).then_some(name)
 }
 
+fn log_path() -> PathBuf {
+    glib::user_state_dir().join("eclipse-shell").join("wf-recorder.log")
+}
+
 /// wf-recorder's output, kept for when a recording fails.
 fn log_file() -> Option<std::fs::File> {
-    let dir = glib::user_state_dir().join("eclipse-shell");
-    std::fs::create_dir_all(&dir).ok()?;
-    std::fs::File::create(dir.join("wf-recorder.log")).ok()
+    let path = log_path();
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    std::fs::File::create(path).ok()
+}
+
+/// Why wf-recorder gave up: the last line of its log.
+fn failure_reason() -> String {
+    let log = std::fs::read_to_string(log_path()).unwrap_or_default();
+    let last = log.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("wf-recorder exited at once");
+    if last.contains("Failed to copy frame") {
+        // Hyprland fails every wlr-screencopy frame when the monitor's buffer
+        // format is unset, as on GPUs that can't allocate an XR24 swapchain.
+        return "The compositor refused to share the screen (wlr-screencopy failed every frame).".to_owned();
+    }
+    last.to_owned()
+}
+
+/// Gives wf-recorder a moment, then says whether it came up: still running,
+/// or already writing the file.
+fn came_up(child: &mut std::process::Child, file: &Path) -> bool {
+    std::thread::sleep(Duration::from_millis(1500));
+    matches!(child.try_wait(), Ok(None)) || nonempty(file)
 }
 
 fn spawn(args: &[String]) -> std::io::Result<std::process::Child> {
@@ -218,8 +241,7 @@ fn start(opts: Start) -> glib::ExitCode {
         let mut hw = args.clone();
         hw.extend(["-c".into(), hw_codec(&codec).into(), "-d".into(), node, "-p".into(), format!("qp={}", qp_for(&quality)), "-F".into(), "scale_vaapi=format=nv12".into(), "-f".into(), file_arg.clone()]);
         if let Ok(mut child) = spawn(&hw) {
-            std::thread::sleep(Duration::from_millis(1500));
-            if matches!(child.try_wait(), Ok(None)) || nonempty(&file) {
+            if came_up(&mut child, &file) {
                 return glib::ExitCode::SUCCESS;
             }
             let _ = std::fs::remove_file(&file);
@@ -227,13 +249,19 @@ fn start(opts: Start) -> glib::ExitCode {
     }
     let mut sw = args;
     sw.extend(["-c".into(), sw_codec(&codec).into(), "-p".into(), format!("crf={}", crf_for(&quality, &codec)), "-f".into(), file_arg]);
-    match spawn(&sw) {
-        Ok(_) => glib::ExitCode::SUCCESS,
-        Err(e) => {
-            notify(&["-u", "critical", "Screen recording failed", &e.to_string()]);
-            glib::ExitCode::FAILURE
+    let reason = match spawn(&sw) {
+        Ok(mut child) => {
+            if came_up(&mut child, &file) {
+                return glib::ExitCode::SUCCESS;
+            }
+            let _ = std::fs::remove_file(&file);
+            failure_reason()
         }
-    }
+        Err(e) => e.to_string(),
+    };
+    eprintln!("eclipse-shell record: {reason}");
+    notify(&["-u", "critical", "Screen recording failed", &format!("{reason}\nDetails: {}", log_path().display())]);
+    glib::ExitCode::FAILURE
 }
 
 fn stop() -> glib::ExitCode {
