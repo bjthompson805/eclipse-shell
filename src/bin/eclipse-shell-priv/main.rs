@@ -61,7 +61,7 @@ usage: eclipse-shell-priv <command>
       A keyboard or mouse through bthidd.
   bt power on|off
       Detach or attach the adapter's driver.
-  pkg-install wf-recorder|wl-clipboard|cliphist|grim|slurp
+  pkg-install ffmpeg|wl-clipboard|cliphist|grim|slurp
       Install a tool the shell runs, the first time it's needed. Only
       these: it never upgrades or installs anything else.
 ";
@@ -119,7 +119,7 @@ fn dispatch(args: &[&str]) -> R {
         ["wifi", state] => wifi::radio(state),
         ["n1wifi", rest @ ..] => wifi::n1(rest),
         ["bt", rest @ ..] => bt::bt(rest),
-        ["pkg-install", package @ ("wf-recorder" | "wl-clipboard" | "cliphist" | "grim" | "slurp")] => run(&mut cmd("pkg", &["install", "-y", package])),
+        ["pkg-install", package @ ("ffmpeg" | "wl-clipboard" | "cliphist" | "grim" | "slurp")] => run(&mut cmd("pkg", &["install", "-y", package])),
         _ => Err(Fail::Usage),
     }
 }

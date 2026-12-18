@@ -128,7 +128,7 @@ key_opens "SUPER + ALT + N" "$HOME/.local/bin/markdown-writer" Super+Alt+N markd
 
 # ---- packages ----------------------------------------------------------------
 
-packages="gtk4 adwaita-icon-theme gtk4-layer-shell rust curl wallust papirus-icon-theme nerd-fonts-jetbrainsmono pipewire pipewire-spa-oss-ng wireplumber webp-pixbuf-loader awww hyprsunset mpv mpv-mpris yt-dlp dbus consolekit2 polkit bsdisks wf-recorder slurp grim wl-clipboard cliphist"
+packages="gtk4 adwaita-icon-theme gtk4-layer-shell rust curl wallust papirus-icon-theme nerd-fonts-jetbrainsmono pipewire pipewire-spa-oss-ng wireplumber webp-pixbuf-loader awww hyprsunset mpv mpv-mpris yt-dlp dbus consolekit2 polkit bsdisks ffmpeg pulseaudio slurp grim wl-clipboard cliphist"
 [ $kcalc -eq 0 ] || packages="$packages kcalc"
 if [ $system -eq 1 ]; then
 	# Ask for the password once, up front, so a missing tty fails here.
@@ -266,8 +266,9 @@ done
 
 # Pulse apps (browsers, mpv, GStreamer) reach PipeWire through pipewire-pulse,
 # which the session starts a second after PipeWire. The real pulseaudio comes
-# along as a dependency (wf-recorder, qt6-multimedia), and libpulse spawns it
-# for any app that finds no server: one that starts in that second takes the
+# along for its pactl and parec (the recorder's audio) and as a dependency
+# (qt6-multimedia), and libpulse spawns it for any app that finds no
+# server: one that starts in that second takes the
 # socket, pipewire-pulse exits with "Address already in use", and Pulse apps
 # play to pulseaudio's own default device, whatever the mixer is set to.
 # Written once, and only when there is no client.conf: one already there is

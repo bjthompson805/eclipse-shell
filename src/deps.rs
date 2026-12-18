@@ -1,4 +1,4 @@
-//! The tools the shell runs (wf-recorder, wl-clipboard, cliphist, grim,
+//! The tools the shell runs (ffmpeg, wl-clipboard, cliphist, grim,
 //! slurp), installed the first time one is needed, so nobody has to install
 //! them by hand. Through eclipse-shell-priv, which installs only these.
 

@@ -7,5 +7,5 @@ Exec=eclipse-shell recorder
 Icon=eclipse-shell
 Terminal=false
 Categories=AudioVideo;Video;Recorder;
-Keywords=eclipse;record;recorder;screencast;video;capture;wf-recorder;
+Keywords=eclipse;record;recorder;screencast;video;capture;
 StartupWMClass=io.github.bjthompson805.EclipseRecorder

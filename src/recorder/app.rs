@@ -126,7 +126,7 @@ impl Recorder {
         }
         let current = settings();
 
-        let intro = TextStyle::new(10.5 * s, pango::Weight::Medium, DIM).label("Records with wf-recorder, hardware-encoded on your GPU through VAAPI; if the GPU encoder can't start it falls back to the CPU. Files land in ~/Videos/Recordings.");
+        let intro = TextStyle::new(10.5 * s, pango::Weight::Medium, DIM).label("Records with ffmpeg, hardware-encoded on your GPU through VAAPI; where the GPU can't encode it falls back to the CPU. Files land in ~/Videos/Recordings.");
         intro.set_xalign(0.0);
         intro.set_wrap(true);
         self.content.append(&intro);

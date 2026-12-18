@@ -1,8 +1,10 @@
-//! The screen recorder: wf-recorder, hardware-encoded through VAAPI with a
-//! CPU fallback, into ~/Videos/Recordings. A port of Ryoku's recorder.
+//! The screen recorder: frames through ext-image-copy-capture into ffmpeg,
+//! hardware-encoded through VAAPI with a CPU fallback, into
+//! ~/Videos/Recordings. A port of Ryoku's recorder.
 //!
-//! - [`cli`]: `eclipse-shell record ...`, which starts and stops wf-recorder
+//! - [`cli`]: `eclipse-shell record ...`, which starts and stops a recording
 //!   (run in its own process, so a recording outlives whoever asked for it).
+//! - [`grab`]: a monitor's frames, from the compositor.
 //! - The state here: whether a recording runs, reconciled against the live
 //!   process, its elapsed time, and the chooser's choices.
 //! - [`hud`]: the island that melts out of the frame edge: the chooser
@@ -14,6 +16,7 @@
 pub mod app;
 pub mod cli;
 pub mod deck;
+mod grab;
 mod hud;
 
 use std::cell::{Cell, RefCell};
@@ -233,7 +236,7 @@ fn set(f: impl FnOnce(&mut State)) {
     changed();
 }
 
-/// Sets up the island and starts following wf-recorder. Called once, as the
+/// Sets up the island and starts following the recording. Called once, as the
 /// shell starts.
 pub fn start(app: &gtk::Application) {
     let hud = hud::Hud::new(app);

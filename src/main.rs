@@ -350,7 +350,7 @@ fn main() -> glib::ExitCode {
         return hub::run(&args[2..]);
     }
     // Updates run here, in the caller's terminal, not in the running shell.
-    // So do recordings (wf-recorder outlives the command), and the
+    // So do recordings (the capture outlives the command), and the
     // recorder has an app of its own.
     if args.get(1).map(String::as_str) == Some("record") {
         return recorder::cli::main(&args[2..]);
