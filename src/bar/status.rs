@@ -60,8 +60,8 @@ struct Reading {
 #[derive(Clone)]
 struct Wifi {
     radio: bool,
-    /// Signal over noise, in dB, while associated.
-    rssi: Option<f64>,
+    /// The signal, 0 to 1, while associated.
+    level: Option<f64>,
 }
 
 #[derive(Clone, Copy)]
@@ -281,16 +281,15 @@ fn set_glyph(label: &gtk::Label, name: &str, px: f64, color: Rgba) {
 }
 
 fn network_glyph(r: &Reading) -> (&'static str, Rgba) {
-    if !r.route.is_empty() && !r.route.starts_with("wlan") {
+    if !r.route.is_empty() && !crate::wifi::is_wifi(&r.route) {
         return ("lan", SUBTLE);
     }
     let Some(wifi) = &r.wifi else { return ("signal_wifi_off", FAINT) };
     if !wifi.radio {
         return ("wifi_off", FAINT);
     }
-    let Some(rssi) = wifi.rssi.filter(|_| r.route.starts_with("wlan")) else { return ("signal_wifi_off", FAINT) };
-    // Signal over noise: 40 dB and up is as good as it gets.
-    (crate::wifi::signal_glyph((rssi / 40.0).clamp(0.0, 1.0)), SUBTLE)
+    let Some(level) = wifi.level.filter(|_| crate::wifi::is_wifi(&r.route)) else { return ("signal_wifi_off", FAINT) };
+    (crate::wifi::signal_glyph(level), SUBTLE)
 }
 
 fn battery_glyph(b: Battery) -> &'static str {
@@ -393,7 +392,12 @@ fn parse(text: &str) -> Reading {
     // "Volume: 0.56" or "Volume: 0.56 [MUTED]"
     let vol = v.get("vol").copied().unwrap_or("");
     let volume = vol.split_whitespace().nth(1).and_then(|x| x.parse().ok());
-    let wifi = v.get("wlan").map(|_| Wifi { radio: v.contains_key("radio"), rssi: num("rssi") });
+    // wlan's RSSI column is signal over noise: 40 dB and up is as good as it
+    // gets. The N1 has no wlan; its device says (one cheap ioctl).
+    let wifi = v
+        .get("wlan")
+        .map(|_| Wifi { radio: v.contains_key("radio"), level: num("rssi").map(|snr| (snr / 40.0).clamp(0.0, 1.0)) })
+        .or_else(|| crate::wifi::n1_link().map(|(radio, level)| Wifi { radio, level }));
     let battery = (num("hw.acpi.battery.units").unwrap_or(0.0) > 0.0)
         .then(|| {
             let percent = num("hw.acpi.battery.life")?;

@@ -4,8 +4,9 @@
 //!
 //! A known network's key is its PMK in /var/db/eclipse-shell/wifi/<ssid hex>,
 //! readable by root alone (the names are just SSIDs, so the shell may list
-//! them). The network the kernel joins at boot is the loader's
-//! hw.apple_n1.ssid and hw.apple_n1.pmk; the kernel drops the PMK from kenv
+//! them); an open network's file says "open". The network the kernel joins
+//! at boot is the loader's hw.apple_n1.ssid and hw.apple_n1.pmk (none for an
+//! open one); the kernel drops the PMK from kenv
 //! once read, so loader.conf is where it's looked up. Keys come in on stdin,
 //! never argv, where ps would show them.
 
@@ -26,6 +27,8 @@ const LOADER_CONF: &str = "/boot/loader.conf";
 const LOADER_BACKUP: &str = "/boot/loader.conf.pre-eclipse-shell";
 const BOOT_SSID: &str = "hw.apple_n1.ssid";
 const BOOT_PMK: &str = "hw.apple_n1.pmk";
+/// What a known open network's key file holds in place of a PMK.
+const OPEN: &str = "open";
 
 /// The driver scans first when the SSID isn't listed (up to ~10 s) and then
 /// waits 15 s for the firmware.
@@ -91,22 +94,24 @@ pub fn n1(args: &[&str]) -> R {
         return fail(format!("no N1 Wi-Fi device ({})", n1wifi::DEVICE));
     }
     match args {
-        ["join", ssid, how @ ("known" | "new")] => {
+        ["join", ssid, how @ ("known" | "new" | "open")] => {
             let ssid = ssid_arg(ssid)?;
-            let mut text = if *how == "known" {
-                stored(&ssid).ok_or_else(|| Fail::Msg("No key is stored for this network".into(), 1))?
-            } else {
-                let mut input = Vec::new();
-                io::stdin().take(128).read_to_end(&mut input).map_err(|e| Fail::Msg(format!("stdin: {e}"), 1))?;
-                let line = String::from_utf8_lossy(lines(&input).next().unwrap_or_default()).into_owned();
-                input.fill(0);
-                line
+            let mut text = match *how {
+                "known" => stored(&ssid).ok_or_else(|| Fail::Msg("No key is stored for this network".into(), 1))?,
+                "open" => OPEN.to_owned(),
+                _ => {
+                    let mut input = Vec::new();
+                    io::stdin().take(128).read_to_end(&mut input).map_err(|e| Fail::Msg(format!("stdin: {e}"), 1))?;
+                    let line = String::from_utf8_lossy(lines(&input).next().unwrap_or_default()).into_owned();
+                    input.fill(0);
+                    line
+                }
             };
-            let result = pmk_arg(&text).and_then(|mut pmk| {
+            let result = key(&text).and_then(|mut pmk| {
                 let joined = join(&ssid, &pmk);
                 pmk.fill(0);
                 joined?;
-                if *how == "new" { remember(&ssid, &text) } else { Ok(()) }
+                if *how == "known" { Ok(()) } else { remember(&ssid, &text) }
             });
             // SAFETY: zeros are valid UTF-8.
             unsafe { text.as_bytes_mut().fill(0) };
@@ -133,6 +138,12 @@ fn ssid_arg(hex: &str) -> R<Vec<u8>> {
 /// A PMK: exactly 32 bytes of lower-case hex (never echoed).
 fn pmk_arg(hex: &str) -> R<Vec<u8>> {
     n1wifi::unhex(hex, 32, 32).ok_or_else(|| Fail::Msg("the key must be 64 lower-case hex digits".into(), 2))
+}
+
+/// A stored key or PMK as the kernel takes it: an open network's is
+/// zeros, which the kernel ignores.
+fn key(text: &str) -> R<Vec<u8>> {
+    if text == OPEN { Ok(vec![0; 32]) } else { pmk_arg(text) }
 }
 
 /// The last setting of a loader.conf variable, quotes dropped. Read as the
@@ -260,7 +271,7 @@ fn dhcp() {
 fn autojoin() {
     let Some(ssid) = loader_value(&loader_conf(), BOOT_SSID).filter(|s| !s.is_empty()) else { return };
     let Some(mut text) = stored(ssid.as_bytes()) else { return };
-    if let Ok(mut pmk) = pmk_arg(&text) {
+    if let Ok(mut pmk) = key(&text) {
         let _ = join(ssid.as_bytes(), &pmk);
         pmk.fill(0);
     }
@@ -268,8 +279,9 @@ fn autojoin() {
     unsafe { text.as_bytes_mut().fill(0) };
 }
 
-/// loader.conf with the boot network set to `ssid`, its other lines kept.
-fn boot_conf(old: &[u8], ssid: &str, pmk_hex: &str) -> Vec<u8> {
+/// loader.conf with the boot network set to `ssid`, its other lines kept;
+/// an open network (no `pmk_hex`) has no PMK line.
+fn boot_conf(old: &[u8], ssid: &str, pmk_hex: Option<&str>) -> Vec<u8> {
     let mut new = Vec::with_capacity(old.len() + 128);
     for line in lines(old) {
         let key = String::from_utf8_lossy(line).split_once('=').map(|(k, _)| k.trim().to_owned());
@@ -278,7 +290,10 @@ fn boot_conf(old: &[u8], ssid: &str, pmk_hex: &str) -> Vec<u8> {
             new.push(b'\n');
         }
     }
-    new.extend_from_slice(format!("{BOOT_SSID}=\"{ssid}\"\n{BOOT_PMK}=\"{pmk_hex}\"\n").as_bytes());
+    new.extend_from_slice(format!("{BOOT_SSID}=\"{ssid}\"\n").as_bytes());
+    if let Some(pmk_hex) = pmk_hex {
+        new.extend_from_slice(format!("{BOOT_PMK}=\"{pmk_hex}\"\n").as_bytes());
+    }
     new
 }
 
@@ -290,14 +305,15 @@ fn boot(hex: &str) -> R {
     }
     let ssid = String::from_utf8(ssid).unwrap_or_default();
     let pmk = stored(ssid.as_bytes()).ok_or_else(|| Fail::Msg("Join the network once first".into(), 1))?;
-    pmk_arg(&pmk)?.fill(0);
+    key(&pmk)?.fill(0);
+    let pmk = (pmk != OPEN).then_some(pmk);
     let conf = Path::new(LOADER_CONF);
     if conf.is_file() && !Path::new(LOADER_BACKUP).is_file() {
         run(&mut cmd("cp", &["-p", LOADER_CONF, LOADER_BACKUP]))?;
     }
     let mode = if conf.is_file() { mode_of(conf)? } else { 0o644 };
     let old = read_if_file(conf)?.unwrap_or_default();
-    replace(conf, &boot_conf(&old, &ssid, &pmk), mode)
+    replace(conf, &boot_conf(&old, &ssid, pmk.as_deref()), mode)
 }
 
 #[cfg(test)]
@@ -326,8 +342,12 @@ mod tests {
     #[test]
     fn boot_conf_replaces_the_network() {
         let old = b"kern.x=1\nhw.apple_n1.ssid=\"Old\"\n  hw.apple_n1.pmk = \"aa\"\nhw.apple_n1.other=1\nlast=2";
-        let new = boot_conf(old, "Home", "bb");
+        let new = boot_conf(old, "Home", Some("bb"));
         assert_eq!(String::from_utf8(new).unwrap(), "kern.x=1\nhw.apple_n1.other=1\nlast=2\nhw.apple_n1.ssid=\"Home\"\nhw.apple_n1.pmk=\"bb\"\n");
-        assert_eq!(boot_conf(b"", "H", "cc"), b"hw.apple_n1.ssid=\"H\"\nhw.apple_n1.pmk=\"cc\"\n");
+        assert_eq!(boot_conf(b"", "H", Some("cc")), b"hw.apple_n1.ssid=\"H\"\nhw.apple_n1.pmk=\"cc\"\n");
+        // An open network: the old PMK goes, no new one.
+        assert_eq!(boot_conf(old, "Cafe", None), b"kern.x=1\nhw.apple_n1.other=1\nlast=2\nhw.apple_n1.ssid=\"Cafe\"\n");
+        assert_eq!(key(OPEN).ok(), Some(vec![0; 32]));
+        assert!(key("opens").is_err());
     }
 }

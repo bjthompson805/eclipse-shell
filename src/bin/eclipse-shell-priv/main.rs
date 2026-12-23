@@ -44,9 +44,10 @@ usage: eclipse-shell-priv <command>
   wifi on|off
       Bring every Wi-Fi interface up or down; on an M5 Mac, the N1 radio
       (on again rejoins the boot network).
-  n1wifi join <ssid-hex> known|new
+  n1wifi join <ssid-hex> known|new|open
       Join through /dev/n1wifi: known uses the stored key, new reads a PMK
-      (64 hex digits) on stdin and stores it once the join works. Then DHCP.
+      (64 hex digits) on stdin and stores it once the join works, open joins
+      an open network and remembers it. Then DHCP.
   n1wifi disconnect
   n1wifi boot <ssid-hex>
       Make a known network the one the kernel joins at boot (loader.conf).

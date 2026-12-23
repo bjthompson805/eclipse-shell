@@ -228,8 +228,11 @@ impl NetworkPopout {
         self.rebuild();
         let network = self.clone();
         let target = ssid.clone();
-        // The N1 keeps a stored key, which may be stale: ask for it again.
-        let ask_again = password.is_none() && self.status.borrow().backend == wifi::Backend::N1;
+        // The N1 keeps a stored key, which may be stale: ask for it again
+        // (not for an open network, which has none).
+        let status = self.status.borrow().clone();
+        let secured = status.networks.iter().any(|n| n.ssid == ssid && n.secured);
+        let ask_again = password.is_none() && secured && status.backend == wifi::Backend::N1;
         blocking(
             move || wifi::connect(&target, password.as_deref()),
             move |result| {

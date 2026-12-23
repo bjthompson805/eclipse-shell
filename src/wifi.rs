@@ -120,6 +120,14 @@ pub fn read() -> Status {
     status
 }
 
+/// The N1's radio, and its signal (0 to 1, from the last scan) while
+/// joined; None without the device. Cheap enough for the bar's poll.
+pub fn n1_link() -> Option<(bool, Option<f64>)> {
+    let state = n1wifi::Device::open().ok()?.status().ok()?;
+    let joined = state.flags & n1wifi::F_CONNECTED != 0;
+    Some((state.flags & n1wifi::F_RADIO != 0, joined.then(|| signal(i32::from(state.rssi)))))
+}
+
 /// Asks for a fresh scan; the results show up in a later [`read`].
 pub fn scan() -> Result<(), String> {
     if n1wifi::present() {
@@ -467,7 +475,9 @@ fn n1_connect(ssid: &str, password: Option<&str>) -> Result<(), String> {
     LEFT.store(false, Ordering::Relaxed);
     let hex = n1wifi::hex(ssid.as_bytes());
     let Some(password) = password else {
-        return privileged(&["n1wifi", "join", &hex, "known"], None);
+        // No password: a network joined before, or an open one.
+        let known = n1_known().iter().any(|k| k == ssid.as_bytes()) || n1_boot_ssid().as_deref() == Some(ssid);
+        return privileged(&["n1wifi", "join", &hex, if known { "known" } else { "open" }], None);
     };
     let pmk = if password.len() == 64 && password.bytes().all(|b| b.is_ascii_hexdigit()) {
         password.to_ascii_lowercase()
