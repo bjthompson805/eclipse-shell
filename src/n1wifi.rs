@@ -1,8 +1,8 @@
 //! The Apple N1 Wi-Fi control device, /dev/n1wifi (M5 Macs). The firmware
 //! does 802.11 and the WPA2 handshake itself; the host sees a plain Ethernet
 //! interface, n1w0, and drives Wi-Fi with a few ioctls on the device. These
-//! mirror sys/arm64/apple/apple_n1_wifi.h in freebsd-src-m5, which is the
-//! authority for the layouts and numbers.
+//! mirror freebsd/src/sys/arm64/apple/apple_n1_wifi.h in eclipse-freebsd,
+//! which is the authority for the layouts and numbers.
 //!
 //! Status and the scan list are open to anyone and a scan to wheel and
 //! operator; joining, disconnecting and the radio need root, so the shell asks
