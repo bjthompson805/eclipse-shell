@@ -2,7 +2,7 @@
 //! wired link and the joined Wi-Fi network, then the Wi-Fi radio, a rescan,
 //! and the networks in range. Clicking a network leaves it if joined, joins it
 //! if known or open, and otherwise asks for its password in place. On an M5
-//! Mac (the N1 backend) a network the firmware can't join says so, a known
+//! Mac (the N1 backend) a network the firmware can't join says why, a known
 //! network whose key fails asks for the password again, and the joined
 //! network can be made the one the kernel joins at boot.
 //!
@@ -142,7 +142,7 @@ impl NetworkPopout {
             self.radio_failed.get(),
         );
         for n in &status.networks {
-            shape += &format!("{} {} {} {} {}|", n.ssid, n.secured, n.known, n.connected, n.joinable);
+            shape += &format!("{} {} {} {} {:?}|", n.ssid, n.secured, n.known, n.connected, n.unsupported);
         }
         shape
     }
@@ -205,9 +205,9 @@ impl NetworkPopout {
                 glib::spawn_future_local(async move { network.refresh().await });
             });
         }
-        if !net.joinable {
+        if let Some(kind) = net.unsupported {
             *self.asking.borrow_mut() = None;
-            *self.failure.borrow_mut() = Some((net.ssid.clone(), "This Wi-Fi can't join this network's security (WPA2 Personal only)".into()));
+            *self.failure.borrow_mut() = Some((net.ssid.clone(), format!("This Mac's Wi-Fi can't join {kind} yet, only WPA2 Personal ones")));
             return self.rebuild();
         }
         if net.known || !net.secured {
@@ -440,7 +440,7 @@ impl NetworkPopout {
         if self.joining.borrow().as_deref() == Some(&net.ssid) {
             content.append(&TextStyle::new(9.5 * s, pango::Weight::Semibold, FLAME).label("Joining…"));
         }
-        if !net.joinable {
+        if net.unsupported.is_some() {
             content.append(&TextStyle::new(9.5 * s, pango::Weight::Medium, FAINT).label("Not supported"));
         }
         if net.secured {

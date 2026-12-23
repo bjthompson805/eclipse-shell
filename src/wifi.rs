@@ -14,7 +14,7 @@ use std::io::Write;
 use std::os::unix::net::UnixDatagram;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::n1wifi;
@@ -70,8 +70,9 @@ pub struct Network {
     /// The supplicant has it configured.
     pub known: bool,
     pub connected: bool,
-    /// The backend can join its kind of security (N1: WPA2-PSK only).
-    pub joinable: bool,
+    /// The kind of network the backend can't join, if it's one (N1: it
+    /// joins WPA2 Personal only), e.g. "open networks".
+    pub unsupported: Option<&'static str>,
 }
 
 /// A Wi-Fi interface rather than a wired one.
@@ -129,6 +130,7 @@ pub fn scan() -> Result<(), String> {
 
 pub fn disconnect() -> Result<(), String> {
     if n1wifi::present() {
+        LEFT.store(true, Ordering::Relaxed);
         return privileged(&["n1wifi", "disconnect"], None);
     }
     Control::open(&wlan_iface().ok_or("no Wi-Fi interface")?)?.ok("DISCONNECT")
@@ -310,7 +312,7 @@ fn networks(state: &str, scan: &str, list: &str) -> Vec<Network> {
         networks.push(Network {
             known: known.contains(&ssid),
             connected: joined.as_deref() == Some(ssid.as_str()),
-            joinable: true,
+            unsupported: None,
             secured: ["WPA", "RSN", "WEP", "SAE", "EAP"].iter().any(|k| flags.contains(k)),
             signal,
             ssid,
@@ -398,17 +400,19 @@ fn n1_networks(state: &n1wifi::State, list: &[n1wifi::Bss], known: &[Vec<u8>], b
         }
         let ssid = String::from_utf8_lossy(bss.ssid()).into_owned();
         let signal = signal(i32::from(bss.rssi));
-        let joinable = bss.security & n1wifi::SEC_JOINABLE != 0;
+        let unsupported = n1_unsupported(bss.security);
         if let Some(existing) = networks.iter_mut().find(|n| n.ssid == ssid) {
             existing.signal = existing.signal.max(signal);
-            existing.joinable |= joinable;
+            if unsupported.is_none() {
+                existing.unsupported = None;
+            }
             continue;
         }
         networks.push(Network {
             known: is_known(bss.ssid()),
             connected: joined == Some(bss.ssid()),
             secured: bss.security & (n1wifi::SEC_PRIVACY | n1wifi::SEC_RSN) != 0,
-            joinable,
+            unsupported,
             signal,
             ssid,
         });
@@ -422,11 +426,25 @@ fn n1_networks(state: &n1wifi::State, list: &[n1wifi::Bss], known: &[Vec<u8>], b
             secured: true,
             known: is_known(joined),
             connected: true,
-            joinable: true,
+            unsupported: None,
         });
     }
     networks.sort_by(|a, b| b.signal.total_cmp(&a.signal));
     networks
+}
+
+/// What kind of network the N1 driver can't join, from a BSS's security
+/// bits; None for WPA2 Personal with CCMP, which it can.
+fn n1_unsupported(security: u16) -> Option<&'static str> {
+    use n1wifi::{SEC_8021X, SEC_JOINABLE, SEC_PRIVACY, SEC_PSK, SEC_RSN, SEC_SAE};
+    Some(match security {
+        s if s & SEC_JOINABLE != 0 => return None,
+        s if s & (SEC_PRIVACY | SEC_RSN) == 0 => "open networks",
+        s if s & SEC_RSN == 0 => "WEP or WPA networks",
+        s if s & SEC_PSK == 0 && s & SEC_SAE != 0 => "WPA3 networks",
+        s if s & SEC_PSK == 0 && s & SEC_8021X != 0 => "Enterprise networks",
+        _ => "this network's encryption",
+    })
 }
 
 fn n1_scan() -> Result<(), String> {
@@ -446,6 +464,7 @@ fn n1_connect(ssid: &str, password: Option<&str>) -> Result<(), String> {
     if !(1..=32).contains(&ssid.len()) {
         return Err("An SSID is 1 to 32 bytes".into());
     }
+    LEFT.store(false, Ordering::Relaxed);
     let hex = n1wifi::hex(ssid.as_bytes());
     let Some(password) = password else {
         return privileged(&["n1wifi", "join", &hex, "known"], None);
@@ -457,6 +476,78 @@ fn n1_connect(ssid: &str, password: Option<&str>) -> Result<(), String> {
         n1wifi::hex(&pmk(password, ssid)?)
     };
     privileged(&["n1wifi", "join", &hex, "new"], Some(&pmk))
+}
+
+/// The user left a network on purpose: nothing is joined again by itself
+/// until they join one.
+static LEFT: AtomicBool = AtomicBool::new(false);
+/// How often the rejoin watcher looks at the link.
+const WATCH_EVERY: Duration = Duration::from_secs(5);
+/// How long it waits after a rejoin that failed, or a scan that found no
+/// known network, before it tries again.
+const REJOIN_BACKOFF: Duration = Duration::from_secs(60);
+/// The longest a scan takes (38 channels).
+const SCAN_WAIT: Duration = Duration::from_secs(20);
+
+/// Keeps the N1 joined while the shell runs. The kernel joins the boot
+/// network once, at boot, and nothing else rejoins: a network that was out
+/// of range then (a phone's hotspot not yet on), or a link the access point
+/// drops, stays down. So whenever Wi-Fi is on and joined to nothing, and the
+/// user didn't leave on purpose, the strongest known network in range is
+/// joined, at once after a drop and every minute or so otherwise. On
+/// wpa_supplicant there's nothing to do; it rejoins by itself.
+pub fn start() {
+    if !n1wifi::present() {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("wifi-rejoin".into()).spawn(|| {
+        let mut next = Instant::now();
+        loop {
+            let up = n1wifi::Device::open().and_then(|d| d.status()).ok().filter(|s| {
+                let ready = n1wifi::F_UP | n1wifi::F_RADIO;
+                s.flags & ready == ready && s.flags & (n1wifi::F_CONNECTED | n1wifi::F_JOINING) == 0
+            });
+            if up.is_none() || LEFT.load(Ordering::Relaxed) {
+                // Joined (or off, or left): a drop from here is retried at once.
+                next = Instant::now();
+            } else if Instant::now() >= next {
+                if rejoin().is_err() {
+                    next = Instant::now() + REJOIN_BACKOFF;
+                }
+            }
+            std::thread::sleep(WATCH_EVERY);
+        }
+    });
+}
+
+/// Joins the strongest known network in range, scanning first when the
+/// last scan has none.
+fn rejoin() -> Result<(), String> {
+    let device = n1wifi::Device::open().map_err(|e| e.to_string())?;
+    let known = n1_known();
+    let boot = n1_boot_ssid();
+    let pick = |list: &[n1wifi::Bss]| {
+        // The kernel's list is strongest first.
+        list.iter()
+            .find(|b| b.security & n1wifi::SEC_JOINABLE != 0 && (known.iter().any(|k| k == b.ssid()) || boot.as_deref().is_some_and(|s| s.as_bytes() == b.ssid())))
+            .map(|b| String::from_utf8_lossy(b.ssid()).into_owned())
+    };
+    let mut ssid = pick(&device.list().map_err(|e| e.to_string())?);
+    if ssid.is_none() {
+        let before = device.status().map_err(|e| e.to_string())?.scan_gen;
+        let _ = device.scan();
+        let deadline = Instant::now() + SCAN_WAIT;
+        while device.status().is_ok_and(|s| s.scan_gen == before) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        ssid = pick(&device.list().map_err(|e| e.to_string())?);
+    }
+    let ssid = ssid.ok_or("no known network in range")?;
+    // The user may have left, or joined something, while this scanned.
+    if LEFT.load(Ordering::Relaxed) || device.status().is_ok_and(|s| s.flags & (n1wifi::F_CONNECTED | n1wifi::F_JOINING) != 0) {
+        return Ok(());
+    }
+    privileged(&["n1wifi", "join", &n1wifi::hex(ssid.as_bytes()), "known"], None)
 }
 
 /// Makes a known network the one the kernel joins at boot (loader.conf).
@@ -635,9 +726,20 @@ mod tests {
         let nets = n1_networks(&state, &list, &[], Some("Home"));
         let names: Vec<&str> = nets.iter().map(|n| n.ssid.as_str()).collect();
         assert_eq!(names, ["Home", "Work"]);
-        assert!(nets[0].connected && nets[0].known && nets[0].joinable && nets[0].secured);
+        assert!(nets[0].connected && nets[0].known && nets[0].unsupported.is_none() && nets[0].secured);
         assert_eq!(nets[0].signal, 0.75);
-        assert!(!nets[1].joinable && !nets[1].known && !nets[1].connected);
+        assert!(nets[1].unsupported.is_some() && !nets[1].known && !nets[1].connected);
+    }
+
+    #[test]
+    fn names_what_the_n1_cant_join() {
+        use n1wifi::*;
+        assert_eq!(n1_unsupported(SEC_RSN | SEC_PRIVACY | SEC_PSK | SEC_JOINABLE), None);
+        assert_eq!(n1_unsupported(0), Some("open networks"));
+        assert_eq!(n1_unsupported(SEC_PRIVACY), Some("WEP or WPA networks"));
+        assert_eq!(n1_unsupported(SEC_RSN | SEC_PRIVACY | SEC_SAE), Some("WPA3 networks"));
+        assert_eq!(n1_unsupported(SEC_RSN | SEC_PRIVACY | SEC_8021X), Some("Enterprise networks"));
+        assert_eq!(n1_unsupported(SEC_RSN | SEC_PRIVACY | SEC_PSK), Some("this network's encryption"));
     }
 
     #[test]

@@ -31,6 +31,12 @@ const BOOT_PMK: &str = "hw.apple_n1.pmk";
 /// waits 15 s for the firmware.
 const JOIN_WAIT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(100);
+/// How long a join waits for a scan (or another join) under way to finish.
+const BUSY_WAIT: Duration = Duration::from_secs(25);
+/// A join holds if the link is still up this long after it.
+const SETTLE: Duration = Duration::from_secs(3);
+/// Joins tried when the access point drops each one straight away.
+const JOIN_TRIES: u32 = 3;
 
 fn n1_present() -> bool {
     fs::metadata(n1wifi::DEVICE).is_ok_and(|m| m.file_type().is_char_device())
@@ -164,15 +170,54 @@ fn remember(ssid: &[u8], pmk_hex: &str) -> R {
     replace(&Path::new(N1_KEYS).join(n1wifi::hex(ssid)), format!("{pmk_hex}\n").as_bytes(), 0o600)
 }
 
-/// Joins and waits for the outcome, then DHCP.
+/// Joins and waits for the outcome, then DHCP. An access point that drops
+/// the link straight after the handshake (a phone's hotspot just turned on
+/// does) is joined again, a couple of times.
 fn join(ssid: &[u8], pmk: &[u8]) -> R {
     let device = device()?;
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        join_once(&device, ssid, pmk)?;
+        if holds(&device) {
+            break;
+        }
+        if tries == JOIN_TRIES {
+            return fail("The network dropped the connection; try again");
+        }
+    }
+    dhcp();
+    Ok(())
+}
+
+/// Whether the link stays up for a moment after a join.
+fn holds(device: &Device) -> bool {
+    let deadline = Instant::now() + SETTLE;
+    while Instant::now() < deadline {
+        sleep(POLL);
+        if !device.status().is_ok_and(|s| s.flags & n1wifi::F_CONNECTED != 0) {
+            return false;
+        }
+    }
+    true
+}
+
+/// One join, waiting first for a scan or join already under way (the
+/// shell's popout scans as it opens, and the shell rejoins on its own).
+fn join_once(device: &Device, ssid: &[u8], pmk: &[u8]) -> R {
     let mut request = n1wifi::Join { ssid_len: ssid.len() as u8, ..n1wifi::Join::default() };
-    request.ssid[..ssid.len()].copy_from_slice(ssid);
-    request.pmk.copy_from_slice(pmk);
-    let before = device.status().map_err(|e| Fail::Msg(e.to_string(), 1))?.join_gen;
-    let started = device.join(&mut request);
-    request.pmk.fill(0);
+    let busy_until = Instant::now() + BUSY_WAIT;
+    let (before, started) = loop {
+        request.ssid[..ssid.len()].copy_from_slice(ssid);
+        request.pmk.copy_from_slice(pmk);
+        let before = device.status().map_err(|e| Fail::Msg(e.to_string(), 1))?.join_gen;
+        let started = device.join(&mut request);
+        request.pmk.fill(0);
+        match started {
+            Err(e) if e.raw_os_error() == Some(libc::EBUSY) && Instant::now() < busy_until => sleep(POLL * 5),
+            started => break (before, started),
+        }
+    };
     started.map_err(|e| match e.raw_os_error() {
         Some(libc::EBUSY) => Fail::Msg("Wi-Fi is busy scanning or joining; try again".into(), 1),
         Some(libc::ENETDOWN) => Fail::Msg("Wi-Fi is off".into(), 1),
@@ -197,7 +242,6 @@ fn join(ssid: &[u8], pmk: &[u8]) -> R {
         }
         sleep(POLL);
     }
-    dhcp();
     Ok(())
 }
 

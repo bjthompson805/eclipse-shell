@@ -20,6 +20,9 @@ pub const MAXBSS: usize = 64;
 // n1wifi_bss.security
 pub const SEC_PRIVACY: u16 = 0x0001;
 pub const SEC_RSN: u16 = 0x0002;
+pub const SEC_PSK: u16 = 0x0010;
+pub const SEC_SAE: u16 = 0x0040;
+pub const SEC_8021X: u16 = 0x0080;
 pub const SEC_JOINABLE: u16 = 0x8000;
 
 // n1wifi_status.flags

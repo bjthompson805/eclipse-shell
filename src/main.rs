@@ -276,6 +276,7 @@ fn start(app: &gtk::Application) -> Option<Surfaces> {
     display_popout::restore_brightness();
     wallpaper::resume();
     bluetooth::start();
+    wifi::start();
 
     let launcher = Launcher::new(app);
     let power = Power::new(app);
