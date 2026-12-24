@@ -17,8 +17,9 @@ Early work in progress.
 
 ## Requirements
 
-FreeBSD (Linux probably works too, untested) running Hyprland with a Lua
-config. `install.sh` installs the rest: `gtk4`, `gtk4-layer-shell`, Rust,
+FreeBSD (Linux probably works too, untested). `install.sh` installs the rest:
+Hyprland (with its default Lua config, when you have none), `gtk4`,
+`gtk4-layer-shell`, Rust, `pkgconf`,
 `curl`, wallust, the Papirus icon theme, JetBrainsMono Nerd Font, PipeWire (with its OSS
 backend) and WirePlumber, D-Bus, ConsoleKit, polkit and bsdisks, plus Material Symbols
 Rounded from Google's repository.
@@ -34,8 +35,19 @@ From the checkout, as your desktop user:
 It installs missing packages, builds the shell into `~/.local/bin`, installs a
 small root helper for power profiles, the battery charge limit and the Wi-Fi
 radio (asking for your password through doas or sudo), and restarts the shell
-if it's running. It also enables D-Bus and gives each console login a
-ConsoleKit session, without which polkit won't let a file manager mount drives.
+if it's running. It also enables and starts D-Bus and gives each console login
+a ConsoleKit session, without which polkit won't let a file manager mount
+drives. The first time, that session starts from your next login: log out and
+back in before starting the desktop (install.sh says when).
+
+On a first install, with no Hyprland config yet, it first walks you through
+what Hyprland's own welcome app would: a terminal, a file manager, an
+authentication agent and the desktop portal, the apps Hyprland counts as
+needed that eclipse-shell doesn't provide. Each is recommended and installed
+only if you say so, with what it would add shown. Skip it, and Hyprland's
+welcome app opens on its first start instead. `./install.sh --setup` goes
+through it again.
+
 Run it again after pulling to update. `./install.sh --no-system` only builds
 and installs the shell.
 
