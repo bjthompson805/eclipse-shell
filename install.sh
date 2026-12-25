@@ -276,9 +276,6 @@ EOF
   Everything else, from the keys to the look of windows, is in
   ~/.config/hypr/hyprland.lua. The Hyprland wiki explains it all, and lists
   the other apps made for Hyprland: https://wiki.hypr.land
-
-  You'll find ready-made configs ("dotfiles") online too. Only use ones
-  from people you trust: a config can run anything on your computer.
 EOF
 		pause
 		welcomed=1
