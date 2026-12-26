@@ -294,7 +294,10 @@ fn body(seam: Rc<Cell<f64>>) -> gtk::DrawingArea {
     area.set_draw_func(move |_, cr, w, h| {
         use std::f64::consts::PI;
         let palette = theme::palette();
-        let (w, h, y0) = (f64::from(w), f64::from(h), seam.get());
+        // The edge line is stroked on its path; the bottom sits half its
+        // width up, so the line's lower half isn't cut off at the bottom.
+        let border = config::get().frame_border_width;
+        let (w, h, y0) = (f64::from(w), f64::from(h) - border / 2.0, seam.get());
         let depth = (h - y0).max(0.0);
         // Both shrink while the card is barely open.
         let full = flare();
@@ -316,7 +319,7 @@ fn body(seam: Rc<Cell<f64>>) -> gtk::DrawingArea {
         let _ = cr.fill();
         cr.new_path();
         outline(cr);
-        cr.set_line_width(config::get().frame_border_width);
+        cr.set_line_width(border);
         theme::set_source(cr, palette.edge);
         let _ = cr.stroke();
     });
