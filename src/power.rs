@@ -160,7 +160,7 @@ impl Power {
         background.set_size_request(card_w.round() as i32, (hero_h + strip_h).round() as i32);
         background.set_draw_func({
             let wallpaper = self.wallpaper.clone();
-            move |_, cr, w, h| draw_card(cr, f64::from(w), f64::from(h), hero_h, radius, s, wallpaper.borrow().as_ref())
+            move |_, cr, w, _| draw_card(cr, f64::from(w), hero_h, radius, s, wallpaper.borrow().as_ref())
         });
         theme::on_palette_change({
             let background = background.downgrade();
@@ -298,13 +298,10 @@ impl Power {
     }
 }
 
-fn draw_card(cr: &cairo::Context, w: f64, h: f64, hero_h: f64, radius: f64, s: f64, wallpaper: Option<&cairo::ImageSurface>) {
+/// What the card holds over the popout's body, which draws the card itself
+/// (its fill, and the frame's edge round it).
+fn draw_card(cr: &cairo::Context, w: f64, hero_h: f64, radius: f64, s: f64, wallpaper: Option<&cairo::ImageSurface>) {
     let palette = theme::palette();
-    theme::rounded_rect(cr, 0.0, 0.0, w, h, radius);
-    theme::set_source(cr, palette.base);
-    let _ = cr.fill_preserve();
-    let _ = cr.save();
-    cr.clip();
 
     // Hero: the wallpaper, cropped to fill, fading into the card below.
     let inset = 3.0 * s;
@@ -329,19 +326,14 @@ fn draw_card(cr: &cairo::Context, w: f64, h: f64, hero_h: f64, radius: f64, s: f
     let base = palette.base;
     fade.add_color_stop_rgba(0.0, base.r, base.g, base.b, 0.0);
     fade.add_color_stop_rgba(1.0, base.r, base.g, base.b, 1.0);
-    cr.rectangle(0.0, hero_h - 96.0 * s, w, 96.0 * s);
+    // Only over the hero, clear of the body's edge.
+    cr.rectangle(inset, hero_h - 96.0 * s, w - 2.0 * inset, 96.0 * s);
     let _ = cr.set_source(&fade);
     let _ = cr.fill();
 
     theme::set_source(cr, palette.outline);
     cr.rectangle(0.0, hero_h.round(), w, 1.0);
     let _ = cr.fill();
-    let _ = cr.restore();
-
-    theme::rounded_rect(cr, 0.5, 0.5, w - 1.0, h - 1.0, radius - 0.5);
-    cr.set_line_width(1.0);
-    theme::set_source(cr, palette.outline);
-    let _ = cr.stroke();
 }
 
 fn draw_tile(cr: &cairo::Context, w: f64, h: f64, s: f64, action: Action, hovered: bool, level: f64) {
