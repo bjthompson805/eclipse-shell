@@ -72,7 +72,7 @@ pub struct Overview {
     /// Device px wide to capture each window at.
     capture_widths: RefCell<HashMap<String, u32>>,
     wallpaper: Rc<RefCell<Option<cairo::ImageSurface>>>,
-    wallpaper_path: RefCell<String>,
+    wallpaper_path: RefCell<std::path::PathBuf>,
 }
 
 impl Overview {
@@ -121,6 +121,10 @@ impl Overview {
             wallpaper: Rc::default(),
             wallpaper_path: RefCell::default(),
         });
+
+        // Decoded as soon as it's set, so the overview opens on it at once.
+        let weak = Rc::downgrade(&overview);
+        wallpaper::on_change(move || weak.upgrade().into_iter().for_each(|o| o.load_wallpaper()));
 
         let click = gtk::GestureClick::new();
         let weak = Rc::downgrade(&overview);
@@ -245,14 +249,14 @@ impl Overview {
         let overview = Rc::downgrade(self);
         let height = (f64::from(WALLPAPER_HEIGHT)).round() as i32;
         glib::spawn_future_local(async move {
-            let Some(path) = wallpaper::current().await else { return };
+            let Some(path) = wallpaper::shown().await else { return };
             let Some(o) = overview.upgrade() else { return };
             if *o.wallpaper_path.borrow() == path {
                 return;
             }
             let decoded = gio::spawn_blocking({
                 let path = path.clone();
-                move || wallpaper::decode_scaled(&path, height)
+                move || wallpaper::decode_scaled_cached(&path, height)
             })
             .await;
             let Some((pixels, w, h)) = decoded.ok().flatten() else { return };

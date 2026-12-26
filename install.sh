@@ -667,6 +667,7 @@ if [ $shell_in_config -eq 0 ]; then
 exec-once = test -S "\$XDG_RUNTIME_DIR/pipewire-0" || { pipewire & sleep 1; pipewire-pulse & }
 exec-once = awww-daemon
 exec-once = $bin
+misc:force_default_wallpaper = 2
 bind = SUPER, Space, exec, $bin toggle-launcher
 bind = SUPER, D, exec, $bin toggle-sidebar-left
 bind = SUPER ALT, D, exec, $bin toggle-sidebar-right
@@ -760,6 +761,10 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("awww-daemon")
     hl.exec_cmd(shell)
 end)
+
+-- Hyprland's own wallpaper, under awww's: its default 2, the one the shell
+-- starts a new setup on, rather than a random pick
+hl.config({ misc = { force_default_wallpaper = 2 } })
 EOF
 			[ -z "$shell_keys" ] || printf '\n-- the shell\n%s\n' "$shell_keys"
 			[ -z "$shot_keys" ] || printf '\n-- screenshots\n%s\n' "$shot_keys"

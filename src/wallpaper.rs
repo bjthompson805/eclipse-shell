@@ -14,6 +14,7 @@
 //! first frame (its poster, cached) and a `eclipse-shell livewall` process
 //! plays the clip over it (see [`crate::livewall`]); themes come from the
 //! poster. What's set is recorded in ~/.local/state/eclipse-shell/wallpaper.
+//! A new setup starts on Hyprland's default 2.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -85,6 +86,11 @@ pub fn defaults() -> Vec<PathBuf> {
 }
 
 const DEFAULTS_DIR: &str = "/usr/local/share/hypr";
+
+/// The wallpaper a new setup starts on: Hyprland's default 2.
+fn first() -> PathBuf {
+    Path::new(DEFAULTS_DIR).join("wall2.png")
+}
 
 pub fn is_default(path: &Path) -> bool {
     path.starts_with(DEFAULTS_DIR)
@@ -181,6 +187,9 @@ fn start_livewall(clip: &Path) {
 pub fn resume() {
     hyprland::keep(|| hyprland::eval(&format!("hl.layer_rule({{ name = \"{0}-fade\", match = {{ namespace = \"^{0}$\" }}, animation = \"fade\" }})", crate::livewall::NAMESPACE)));
     std::thread::spawn(|| {
+        if !state_dir().join("wallpaper").exists() {
+            start_on_first();
+        }
         if let Some(clip) = recorded().filter(|p| is_video(p)) {
             if livewall_pid().is_none() {
                 start_livewall(&clip);
@@ -195,6 +204,52 @@ pub fn resume() {
         }
         backfill_schemes();
     });
+}
+
+/// A new setup: nothing set yet, and awww (once its daemon answers) shows
+/// no image of its own, so Hyprland's own random pick shows through. Puts
+/// [`first`] on instead, keeping the colours. Runs on a worker thread.
+fn start_on_first() {
+    let first = first();
+    if !first.is_file() {
+        return;
+    }
+    // awww-daemon starts with the shell; give it a few seconds to come up.
+    for _ in 0..20 {
+        match Command::new("awww").arg("query").stderr(Stdio::null()).output() {
+            Ok(out) if out.status.success() => {
+                if !String::from_utf8_lossy(&out.stdout).contains("image: ") {
+                    set_with(&first, false);
+                }
+                return;
+            }
+            Ok(_) => std::thread::sleep(std::time::Duration::from_millis(250)),
+            Err(_) => return,
+        }
+    }
+}
+
+thread_local! {
+    static LISTENERS: std::cell::RefCell<Vec<Box<dyn Fn()>>> = std::cell::RefCell::default();
+}
+
+/// Runs `f` on the main thread each time the shell sets a wallpaper, so a
+/// surface that draws it can decode the new one before it's next opened.
+pub fn on_change(f: impl Fn() + 'static) {
+    LISTENERS.with(|l| l.borrow_mut().push(Box::new(f)));
+}
+
+fn changed() {
+    glib::MainContext::default().invoke(|| LISTENERS.with(|l| l.borrow().iter().for_each(|f| f())));
+}
+
+/// The image on screen as a file to draw: what awww shows, else the still
+/// of what was recorded (awww answers with a colour before it shows an image).
+pub async fn shown() -> Option<PathBuf> {
+    if let Some(path) = current().await {
+        return Some(PathBuf::from(path));
+    }
+    gio::spawn_blocking(|| recorded().and_then(|p| still(&p))).await.ok().flatten()
 }
 
 /// The dominant hue (0..360) of decoded BGRA pixels, or None for a mostly
@@ -283,6 +338,7 @@ fn apply(path: &Path, theme: bool) {
     }
     let _ = std::fs::create_dir_all(state_dir());
     let _ = std::fs::write(state_dir().join("wallpaper"), format!("{}\n", path.display()));
+    changed();
     if theme {
         theme_from(path);
     }

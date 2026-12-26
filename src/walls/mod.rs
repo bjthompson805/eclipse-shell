@@ -75,6 +75,9 @@ pub struct Walls {
     /// Pictures by URL or path: thumbnails, then full previews.
     thumbs: RefCell<HashMap<String, cairo::ImageSurface>>,
     previews: RefCell<HashMap<String, cairo::ImageSurface>>,
+    /// Previews being fetched or decoded, so a redraw of the column doesn't
+    /// start the same one twice.
+    previews_loading: RefCell<std::collections::HashSet<String>>,
     /// The playing clip's latest frame.
     frame: RefCell<Option<cairo::ImageSurface>>,
     player: Rc<Player>,
@@ -153,6 +156,7 @@ impl Walls {
             status,
             thumbs: RefCell::default(),
             previews: RefCell::default(),
+            previews_loading: RefCell::default(),
             frame: RefCell::default(),
             player: Player::new(),
             preview: RefCell::default(),
@@ -733,7 +737,7 @@ impl Walls {
             });
             return;
         }
-        if self.previews.borrow().contains_key(&item.preview) {
+        if self.previews.borrow().contains_key(&item.preview) || !self.previews_loading.borrow_mut().insert(item.preview.clone()) {
             return;
         }
         let (url, referer) = (item.preview.clone(), item.referer());
@@ -748,7 +752,9 @@ impl Walls {
             .await
             .ok()
             .flatten();
-            let (Some(w), Some((data, dw, dh))) = (walls.upgrade(), decoded) else { return };
+            let Some(w) = walls.upgrade() else { return };
+            w.previews_loading.borrow_mut().remove(&key);
+            let Some((data, dw, dh)) = decoded else { return };
             if let Ok(surface) = cairo::ImageSurface::create_for_data(data, cairo::Format::ARgb32, dw, dh, dw * 4) {
                 w.previews.borrow_mut().insert(key, surface);
             }

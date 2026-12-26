@@ -79,9 +79,9 @@ pub struct Power {
     built_for: Cell<f64>,
     wallpaper: Rc<RefCell<Option<cairo::ImageSurface>>>,
     /// Which file `wallpaper` was decoded from.
-    wallpaper_path: Rc<RefCell<String>>,
+    wallpaper_path: Rc<RefCell<std::path::PathBuf>>,
     /// Redrawn when a new wallpaper finishes decoding.
-    background: RefCell<Option<gtk::DrawingArea>>,
+    background: Rc<RefCell<Option<gtk::DrawingArea>>>,
     uptime: gtk::Label,
 }
 
@@ -92,10 +92,13 @@ impl Power {
             built_for: Cell::new(0.0),
             wallpaper: Rc::default(),
             wallpaper_path: Rc::default(),
-            background: RefCell::default(),
+            background: Rc::default(),
             uptime: gtk::Label::new(None),
         });
         power.load_wallpaper();
+        // Decoded as soon as it's set, so the menu opens on it at once.
+        let weak = Rc::downgrade(&power);
+        crate::wallpaper::on_change(move || weak.upgrade().into_iter().for_each(|p| p.load_wallpaper()));
         power
     }
 
@@ -124,25 +127,26 @@ impl Power {
 
     /// Loads the current wallpaper for the hero, unless it is already loaded.
     /// Decoding happens off the main thread at about the size the card
-    /// shows it, so a large wallpaper never holds up opening the menu.
+    /// shows it, through the cache of scaled copies, so a large wallpaper
+    /// never holds up opening the menu.
     fn load_wallpaper(&self) {
         let (wallpaper, loaded) = (self.wallpaper.clone(), self.wallpaper_path.clone());
-        let background = self.background.borrow().as_ref().map(|b| b.downgrade());
+        let background = self.background.clone();
         glib::spawn_future_local(async move {
-            let Some(path) = crate::wallpaper::current().await else { return };
+            let Some(path) = crate::wallpaper::shown().await else { return };
             if *loaded.borrow() == path {
                 return;
             }
             let decoded = gio::spawn_blocking({
                 let path = path.clone();
-                move || crate::wallpaper::decode_scaled(&path, HERO_DECODE_HEIGHT)
+                move || crate::wallpaper::decode_scaled_cached(&path, HERO_DECODE_HEIGHT)
             })
             .await;
             let Some((pixels, w, h)) = decoded.ok().flatten() else { return };
             let Ok(surface) = cairo::ImageSurface::create_for_data(pixels, cairo::Format::ARgb32, w, h, w * 4) else { return };
             *wallpaper.borrow_mut() = Some(surface);
             *loaded.borrow_mut() = path;
-            if let Some(background) = background.and_then(|b| b.upgrade()) {
+            if let Some(background) = background.borrow().as_ref() {
                 background.queue_draw();
             }
         });

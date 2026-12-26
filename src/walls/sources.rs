@@ -419,7 +419,11 @@ pub fn fetch_picture(url: &str, referer: Option<&str>, kind: &str) -> Option<Pat
         return Some(out);
     }
     std::fs::create_dir_all(&dir).ok()?;
-    let partial = out.with_extension("part");
+    // A partial file of its own: two fetches of one picture sharing one
+    // would write into each other, and the one done first would move in a
+    // half-written picture (decoding as green under a band of noise).
+    static FETCHES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let partial = out.with_extension(format!("{}-{}.part", std::process::id(), FETCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let mut command = Command::new("curl");
     command.args(["-fsSL", "--max-time", "60", "-A", UA]);
     if let Some(r) = referer {
