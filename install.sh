@@ -885,7 +885,7 @@ SUPER + D|Super+D|left sidebar
 SUPER + comma|Super+,|eclipse-shell's settings
 SUPER + Escape|Super+Escape|power menu
 SUPER + M|Super+M|quit Hyprland
-SUPER + K|Super+K|every key, in the settings
+SUPER + K|Super+K|keybinds
 EOF
 fi
 if [ $image -eq 1 ]; then
