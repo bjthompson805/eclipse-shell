@@ -32,13 +32,12 @@ impl Item {
         item
     }
 
+    /// A dash stands in for a value not read yet.
     fn show(&self, s: f64, value: Option<u32>, unit: &str, warn: bool) {
-        self.row.set_visible(value.is_some());
-        let Some(value) = value else { return };
-        let color = if warn { theme::palette().accent_lit } else { SUBTLE };
+        let color = if warn && value.is_some() { theme::palette().accent_lit } else { SUBTLE };
         let glyph = theme::filled_icon_glyph(self.name, 14.0 * s, color);
         self.glyph.set_attributes(glyph.attributes().as_ref());
-        self.value.set_text(&format!("{value}{unit}"));
+        self.value.set_text(&value.map_or("\u{2013}".into(), |v| format!("{v}{unit}")));
         TextStyle::new(9.5 * s, pango::Weight::Medium, color).apply(&self.value);
     }
 }
