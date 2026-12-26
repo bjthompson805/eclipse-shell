@@ -521,8 +521,6 @@ fn band_content(s: f64, band: f64, workspaces: &Rc<Workspaces>, title: &Rc<Title
             }
         });
         anchors.weather = Some(weather.widget.clone().upcast());
-        // The pill only shows once there is a reading to put in it.
-        reading.bind_property("visible", &weather.widget, "visible").sync_create().build();
         right.append(&weather.widget);
     }
     if config::get().bar_tray {
