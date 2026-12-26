@@ -294,10 +294,12 @@ fn body(seam: Rc<Cell<f64>>) -> gtk::DrawingArea {
     area.set_draw_func(move |_, cr, w, h| {
         use std::f64::consts::PI;
         let palette = theme::palette();
-        // The edge line is stroked on its path; the bottom sits half its
-        // width up, so the line's lower half isn't cut off at the bottom.
+        // The edge line is stroked on its path. At a fractional scale the
+        // widget's bottom falls inside a device pixel, cut off with what
+        // reaches it, so the bottom sits a whole line width up: the line
+        // ends half a width clear of it, as thick as on the sides.
         let border = config::get().frame_border_width;
-        let (w, h, y0) = (f64::from(w), f64::from(h) - border / 2.0, seam.get());
+        let (w, h, y0) = (f64::from(w), f64::from(h) - border, seam.get());
         let depth = (h - y0).max(0.0);
         // Both shrink while the card is barely open.
         let full = flare();
