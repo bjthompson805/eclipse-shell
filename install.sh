@@ -6,6 +6,11 @@
 #   ./install.sh              packages, build, root helper, restart the shell
 #   ./install.sh --no-system  skip packages and the root helper (build only)
 #   ./install.sh --setup      go through the desktop setup again (below)
+#   ./install.sh --image      for a system image being built (a chroot, as
+#                             its desktop user): the setup's recommended
+#                             answers without asking, and nothing done to a
+#                             running system (no services started, no
+#                             hardware probed, no shell restarted)
 #
 # The first time, with no Hyprland config yet, it walks through what
 # Hyprland's own welcome app (hyprland-welcome) would: the apps a desktop
@@ -30,15 +35,21 @@ set -eu
 repo=$(cd "$(dirname "$0")" && pwd)
 system=1
 setup=0
+image=0
 for arg; do
 	case "$arg" in
 	--no-system) system=0 ;;
 	--setup) setup=1 ;;
-	*) echo "usage: $0 [--no-system | --setup]" >&2; exit 2 ;;
+	--image) image=1 ;;
+	*) echo "usage: $0 [--no-system | --setup | --image]" >&2; exit 2 ;;
 	esac
 done
 if [ $setup -eq 1 ] && [ $system -eq 0 ]; then
 	echo "install.sh: --setup installs packages, so it can't go with --no-system" >&2
+	exit 2
+fi
+if [ $image -eq 1 ] && { [ $setup -eq 1 ] || [ $system -eq 0 ]; }; then
+	echo "install.sh: --image goes with neither --setup nor --no-system" >&2
 	exit 2
 fi
 if [ $setup -eq 1 ] && [ ! -t 0 ]; then
@@ -105,7 +116,11 @@ if [ ! -e "$hypr/hyprland.lua" ] && [ ! -e "$hypr/hyprland.conf" ]; then
 elif grep -qE "$autogen" "$hypr/hyprland.lua" 2>/dev/null; then
 	first=2
 fi
-[ $first -eq 0 ] || [ $system -eq 0 ] || [ ! -t 0 ] || setup=1
+[ $first -eq 0 ] || [ $system -eq 0 ] || [ $image -eq 1 ] || [ ! -t 0 ] || setup=1
+# Whether the config runs eclipse-shell already ("start it with Hyprland",
+# below), looked at before the setup's own lines name it (its launcher key).
+shell_in_config=0
+grep -rqs --exclude='*.bak*' --exclude='*.pre-*' 'eclipse-shell' "$hypr" && shell_in_config=1
 
 # Waits for Enter at a pause in the setup.
 pause() {
@@ -190,9 +205,52 @@ set_local() {
 	grep -qE "^[[:space:]]*local[[:space:]]+$1[[:space:]]*=" "$conf" 2>/dev/null || return 0
 	sed -i '' -E "s|^([[:space:]]*)local[[:space:]]+$1[[:space:]]*=.*|\\1local $1 = \"$2\"|" "$conf"
 }
+# Installs what the setup picked; one that won't install is left out.
+picks_install() {
+	new=
+	for p in $terminal $file_manager; do new="$new $p"; done
+	[ $agent -eq 0 ] || new="$new hyprpolkitagent"
+	[ $portal -eq 0 ] || new="$new xdg-desktop-portal-hyprland"
+	# pkg installs all or nothing, so when that fails, one at a time; one
+	# that won't install is left out, and the install goes on.
+	# shellcheck disable=SC2086
+	if [ -n "$new" ] && ! pkg_add $new; then
+		for p in $new; do
+			pkg_add "$p" || say "could not install $p; going on without it"
+		done
+		pkg info -q "$terminal" 2>/dev/null || terminal=
+		pkg info -q "$file_manager" 2>/dev/null || file_manager=
+		pkg info -q hyprpolkitagent 2>/dev/null || agent=0
+	fi
+}
+# The config the picks go in: Hyprland's own on a first install.
+picks_config() {
+	if [ $first -eq 1 ] && [ -f "$stock_hypr" ]; then
+		mkdir -p "$hypr"
+		cp "$stock_hypr" "$hypr/hyprland.lua"
+		say "wrote Hyprland's default config (~/.config/hypr/hyprland.lua)"
+	elif [ -f "$hypr/hyprland.lua" ]; then
+		cp -p "$hypr/hyprland.lua" "$hypr/hyprland.lua.pre-setup"
+	fi
+}
+# The apps Hyprland's keys open, set in the config.
+picks_keys() {
+	[ -z "$terminal" ] || { set_local terminal "$terminal"; say "  terminal     $terminal (Super+Q)"; }
+	[ -z "$file_manager" ] || { set_local fileManager "$file_manager"; say "  fileManager  $file_manager (Super+E)"; }
+	set_local menu "$bin toggle-launcher"
+	say "  menu         eclipse-shell's launcher (Super+R, as well as Super+Space)"
+}
+# Done, as Hyprland's welcome app is when finished: its marker line goes,
+# so the welcome app doesn't open on top of the setup's answers.
+picks_done() {
+	configured=1
+	if grep -qE "$autogen" "$hypr/hyprland.lua" 2>/dev/null; then
+		sed -i '' -E "/$autogen/d" "$hypr/hyprland.lua"
+	fi
+}
 
-welcomed=0
-terminal= file_manager= agent=0
+welcomed=0 configured=0
+terminal= file_manager= agent=0 portal=0
 if [ $setup -eq 1 ]; then
 	cat <<'EOF'
 
@@ -228,32 +286,10 @@ EOF
 		pick "File manager: opens on Super+E." nautilus nautilus thunar pcmanfm dolphin nemo
 		file_manager=$picked
 		want "Authentication agent: asks for your password when an app needs to do something as root (polkit)." hyprpolkitagent && agent=1
-		portal=0
 		want "Desktop portal: lets browsers and other apps share your screen, and sandboxed (Flatpak) apps open files and links." xdg-desktop-portal-hyprland && portal=1
 
-		new=
-		for p in $terminal $file_manager; do new="$new $p"; done
-		[ $agent -eq 0 ] || new="$new hyprpolkitagent"
-		[ $portal -eq 0 ] || new="$new xdg-desktop-portal-hyprland"
-		# pkg installs all or nothing, so when that fails, one at a time; one
-		# that won't install is left out, and the install goes on.
-		# shellcheck disable=SC2086
-		if [ -n "$new" ] && ! pkg_add $new; then
-			for p in $new; do
-				pkg_add "$p" || say "could not install $p; going on without it"
-			done
-			pkg info -q "$terminal" 2>/dev/null || terminal=
-			pkg info -q "$file_manager" 2>/dev/null || file_manager=
-			pkg info -q hyprpolkitagent 2>/dev/null || agent=0
-		fi
-
-		if [ $first -eq 1 ] && [ -f "$stock_hypr" ]; then
-			mkdir -p "$hypr"
-			cp "$stock_hypr" "$hypr/hyprland.lua"
-			say "wrote Hyprland's default config (~/.config/hypr/hyprland.lua)"
-		elif [ -f "$hypr/hyprland.lua" ]; then
-			cp -p "$hypr/hyprland.lua" "$hypr/hyprland.lua.pre-setup"
-		fi
+		picks_install
+		picks_config
 		cat <<'EOF'
 
   2. Default apps
@@ -261,10 +297,7 @@ EOF
   Hyprland's keys open the apps named at the top of
   ~/.config/hypr/hyprland.lua, under "MY PROGRAMS":
 EOF
-		[ -z "$terminal" ] || { set_local terminal "$terminal"; say "  terminal     $terminal (Super+Q)"; }
-		[ -z "$file_manager" ] || { set_local fileManager "$file_manager"; say "  fileManager  $file_manager (Super+E)"; }
-		set_local menu "$bin toggle-launcher"
-		say "  menu         eclipse-shell's launcher (Super+R, as well as Super+Space)"
+		picks_keys
 		cat <<'EOF'
 
   3. Going further
@@ -279,17 +312,21 @@ EOF
 EOF
 		pause
 		welcomed=1
-		# Done, as Hyprland's welcome app is when finished: its marker line
-		# goes, so the welcome app doesn't open on top of this.
-		if grep -qE "$autogen" "$hypr/hyprland.lua" 2>/dev/null; then
-			sed -i '' -E "/$autogen/d" "$hypr/hyprland.lua"
-		fi
+		picks_done
 		;;
 	esac
 fi
+# An image: the recommended answers, as Enter at each question gives them.
+if [ $image -eq 1 ] && [ $first -ne 0 ]; then
+	terminal=foot file_manager=nautilus agent=1 portal=1
+	picks_install
+	picks_config
+	picks_keys
+	picks_done
+fi
 # Skipped, or no one to ask: Hyprland's welcome app takes over, as it does
 # for a config Hyprland writes itself. With the same marker line.
-if [ $first -eq 1 ] && [ $welcomed -eq 0 ] && [ -f "$stock_hypr" ]; then
+if [ $first -eq 1 ] && [ $configured -eq 0 ] && [ -f "$stock_hypr" ]; then
 	mkdir -p "$hypr"
 	{
 		printf '\n-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --\n'
@@ -440,11 +477,14 @@ cargo build --quiet --release --manifest-path "$repo/Cargo.toml" --target-dir "$
 mkdir -p "$HOME/.local/bin"
 install -m 755 "$build/eclipse-shell" "$HOME/.local/bin/eclipse-shell"
 # Updates (`eclipse-shell update`, the hub's Updates page) follow this
-# checkout from the commit installed here.
+# checkout from the commit installed here. Not an image's: its build
+# checkout is gone once the image is made.
 rm -f "$HOME/.local/bin/eclipse-update"
-mkdir -p "$HOME/.local/state/eclipse-shell"
-printf '%s\n' "$repo" >"$HOME/.local/state/eclipse-shell/repo"
-git -C "$repo" rev-parse HEAD >"$HOME/.local/state/eclipse-shell/installed" 2>/dev/null || :
+if [ $image -eq 0 ]; then
+	mkdir -p "$HOME/.local/state/eclipse-shell"
+	printf '%s\n' "$repo" >"$HOME/.local/state/eclipse-shell/repo"
+	git -C "$repo" rev-parse HEAD >"$HOME/.local/state/eclipse-shell/installed" 2>/dev/null || :
+fi
 # Eclipse Shell's own apps (the hub, the wallpaper browser, the recorder) for any launcher,
 # named "Eclipse Shell ..." under the Eclipse Shell mark. Full paths: ~/.local/bin need not be
 # on the launcher's PATH.
@@ -464,6 +504,9 @@ done
 # Offline or broken, the copy already in ~/.local/bin stays and the install
 # goes on.
 mw="${XDG_CACHE_HOME:-$HOME/.cache}/eclipse-shell/markdown-writer"
+# An image's build keeps its checkout and build with eclipse-shell's own,
+# out of the image's home.
+[ $image -eq 0 ] || mw="$repo/target/markdown-writer"
 if [ $markdown_writer -eq 0 ]; then
 	:
 elif [ -d "$mw/.git" ]; then
@@ -553,11 +596,13 @@ if [ $system -eq 1 ]; then
 	id -Gn | tr ' ' '\n' | grep -qx video || relogin=1
 
 	say "installing the root helper"
-	$as_root sh -s -- "$user" "$repo" "$build" <<'ROOT'
+	$as_root sh -s -- "$user" "$repo" "$build" "$image" <<'ROOT'
 set -eu
 user=$1
 repo=$2
 build=$3
+# An image being built: its settings only, nothing to the running system.
+image=$4
 # A root-owned copy: the one cargo built is the user's to change.
 install -o root -g wheel -m 755 "$build/eclipse-shell-priv" /usr/local/libexec/eclipse-shell-priv
 install -o root -g wheel -m 755 "$repo/system/rc.d/eclipse_shell_power" /usr/local/etc/rc.d/eclipse_shell_power
@@ -576,16 +621,18 @@ if [ -f /usr/local/etc/doas.conf ] && ! grep -q 'eclipse-shell-priv' /usr/local/
 fi
 
 # Find out whether there is a charge limit (again on every install: a newer
-# kernel may have added one; only the "supported" setting changes).
-/usr/local/libexec/eclipse-shell-priv charge-limit probe || :
+# kernel may have added one; only the "supported" setting changes). Not in
+# an image, built on another machine: there the charge limit shows as
+# unsupported until install.sh runs on the machine itself.
+[ "$image" = 1 ] || /usr/local/libexec/eclipse-shell-priv charge-limit probe || :
 sysrc -q eclipse_shell_power_enable=YES >/dev/null
 
 # The session. Polkit lets a file manager mount a drive (through bsdisks)
 # without a password only in an active local session, which ConsoleKit
 # tracks; pam_ck_connector registers one for each console login.
 sysrc -q dbus_enable=YES >/dev/null
-# Now, not from the next boot.
-service dbus status >/dev/null 2>&1 || service dbus start >/dev/null
+# Now, not from the next boot (an image's starts when it boots).
+[ "$image" = 1 ] || service dbus status >/dev/null 2>&1 || service dbus start >/dev/null
 if ! grep -q pam_ck_connector /etc/pam.d/login; then
 	cp -p /etc/pam.d/login /etc/pam.d/login.pre-eclipse-shell
 	printf 'session\t\toptional\t/usr/local/lib/pam_ck_connector.so\n' >>/etc/pam.d/login
@@ -610,7 +657,7 @@ fi
 # each where the config leaves it free. Full paths: ~/.local/bin need not be
 # on the compositor's PATH. A config that already runs it is left alone, so
 # a hand-written setup stays as it is.
-if ! grep -rqs --exclude='*.bak*' --exclude='*.pre-*' 'eclipse-shell' "$hypr"; then
+if [ $shell_in_config -eq 0 ]; then
 	mkdir -p "$hypr"
 	if [ -f "$hypr/hyprland.conf" ] && [ ! -f "$hypr/hyprland.lua" ]; then
 		cp -p "$hypr/hyprland.conf" "$hypr/hyprland.conf.pre-eclipse-shell"
@@ -788,7 +835,9 @@ shell_running() {
 	    /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner \
 	    "string:$app_id" 2>/dev/null | grep -q 'boolean true'
 }
-if shell_running; then
+if [ $image -eq 1 ]; then
+	:	# a shell running here is the build machine's, not the image's
+elif shell_running; then
 	say "restarting eclipse-shell"
 	"$bin" quit || :
 	# Until the old one has let go of its name, a new one would only hand
@@ -834,7 +883,9 @@ SUPER + M|Super+M|quit Hyprland
 SUPER + K|Super+K|every key, in the settings
 EOF
 fi
-if [ $relogin -eq 1 ]; then
+if [ $image -eq 1 ]; then
+	:	# the image's own boot starts the desktop
+elif [ $relogin -eq 1 ]; then
 	echo
 	echo "Log out and back in (or restart) first, then start the desktop with:"
 	echo "  dbus-run-session start-hyprland"
