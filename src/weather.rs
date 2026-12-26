@@ -1,8 +1,9 @@
 //! Current weather and today's sunrise/sunset for the bar and launcher, and a
 //! fuller forecast for the weather popout. The location is the configured
 //! place (looked up by name) or else the IP address's city (ip-api.com);
-//! conditions come from Open-Meteo. Fetched with curl; the current reading
-//! refreshes every 15 minutes, the forecast at most every 10 when asked for.
+//! conditions come from Open-Meteo. Fetched with curl: one forecast every 15
+//! minutes, which the current reading is taken from, so the popout always has
+//! one to show at once. A failed fetch (no network yet, say) is retried soon.
 
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -14,6 +15,8 @@ use serde::Deserialize;
 use crate::config;
 
 const REFRESH: Duration = Duration::from_secs(15 * 60);
+/// The first retry after a failed fetch; each further one waits twice as long, up to `REFRESH`.
+const RETRY: Duration = Duration::from_secs(10);
 const FORECAST_FRESH: Duration = Duration::from_secs(10 * 60);
 const HOURS: usize = 12;
 
@@ -120,9 +123,17 @@ pub struct Day {
     pub sunset: i32,
 }
 
+/// The settings a forecast was fetched for: the location setting and Fahrenheit.
+type Settings = (String, bool);
+
+fn settings() -> Settings {
+    (config::get().weather_location.clone(), uses_fahrenheit())
+}
+
 thread_local! {
-    static LOCATION: RefCell<Option<Location>> = RefCell::default();
-    static FORECAST: RefCell<Option<(Instant, Forecast)>> = RefCell::default();
+    /// Looked up for the location setting it's keyed by.
+    static LOCATION: RefCell<Option<(String, Location)>> = RefCell::default();
+    static FORECAST: RefCell<Option<(Instant, Settings, Forecast)>> = RefCell::default();
     static CURRENT: RefCell<Option<Weather>> = RefCell::default();
     static LISTENERS: RefCell<Vec<Box<dyn Fn()>>> = RefCell::default();
 }
@@ -135,20 +146,35 @@ pub fn on_change(f: impl Fn() + 'static) {
     LISTENERS.with(|l| l.borrow_mut().push(Box::new(f)));
 }
 
-/// Starts fetching now and then on a timer.
+/// Starts fetching now and then on a timer, sooner after a failure.
 pub fn start() {
     glib::spawn_future_local(async {
+        let mut retry = RETRY;
         loop {
-            match fetch().await {
-                Ok(weather) => {
-                    CURRENT.with(|c| *c.borrow_mut() = Some(weather));
-                    LISTENERS.with(|l| l.borrow().iter().for_each(|f| f()));
+            let wait = match refresh().await {
+                Ok(_) => {
+                    retry = RETRY;
+                    REFRESH
                 }
-                Err(err) => eprintln!("eclipse-shell: weather unavailable: {err}"),
-            }
-            glib::timeout_future(REFRESH).await;
+                Err(err) => {
+                    eprintln!("eclipse-shell: weather unavailable: {err}");
+                    let wait = retry;
+                    retry = (retry * 2).min(REFRESH);
+                    wait
+                }
+            };
+            glib::timeout_future(wait).await;
         }
     });
+}
+
+/// The last forecast for the current settings, however old, and whether it's
+/// still fresh; to show at once while [`refresh`] fetches a newer one.
+pub fn cached_forecast() -> Option<(Forecast, bool)> {
+    let settings = settings();
+    FORECAST.with(|f| {
+        f.borrow().as_ref().filter(|(_, fetched_for, _)| *fetched_for == settings).map(|(at, _, f)| (f.clone(), at.elapsed() < FORECAST_FRESH))
+    })
 }
 
 #[derive(Clone, Deserialize)]
@@ -156,26 +182,6 @@ struct Location {
     city: String,
     lat: f64,
     lon: f64,
-}
-
-#[derive(Deserialize)]
-struct Today {
-    current: Current,
-    daily: Daily,
-}
-
-#[derive(Deserialize)]
-struct Current {
-    temperature_2m: f64,
-    weather_code: u32,
-}
-
-#[derive(Deserialize)]
-struct Daily {
-    sunrise: Vec<String>,
-    sunset: Vec<String>,
-    temperature_2m_max: Vec<f64>,
-    temperature_2m_min: Vec<f64>,
 }
 
 async fn curl(url: &str) -> Result<String, glib::Error> {
@@ -218,38 +224,31 @@ async fn geocode(query: &str) -> Result<Location, Box<dyn std::error::Error>> {
     Ok(Location { city: place.name.clone(), lat: place.latitude, lon: place.longitude })
 }
 
-/// Where to forecast for, looked up once.
-async fn location() -> Result<Location, Box<dyn std::error::Error>> {
-    if let Some(known) = LOCATION.with(|l| l.borrow().clone()) {
+/// Where to forecast for, looked up once for each location setting.
+async fn location(place: &str) -> Result<Location, Box<dyn std::error::Error>> {
+    if let Some(known) = LOCATION.with(|l| l.borrow().as_ref().filter(|(key, _)| key == place).map(|(_, l)| l.clone())) {
         return Ok(known);
     }
-    let location: Location = match config::get().weather_location.as_str() {
+    let location: Location = match place {
         "" => serde_json::from_str(&curl("http://ip-api.com/json/?fields=city,lat,lon").await?)?,
         place => geocode(place).await?,
     };
-    LOCATION.with(|l| *l.borrow_mut() = Some(location.clone()));
+    LOCATION.with(|l| *l.borrow_mut() = Some((place.to_string(), location.clone())));
     Ok(location)
 }
 
-async fn fetch() -> Result<Weather, Box<dyn std::error::Error>> {
-    let location = location().await?;
-    let unit = if uses_fahrenheit() { "fahrenheit" } else { "celsius" };
-    let url = format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code&daily=sunrise,sunset,temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto&temperature_unit={unit}",
-        location.lat, location.lon
-    );
-    let forecast: Today = serde_json::from_str(&curl(&url).await?)?;
-    let (condition, glyph) = describe(forecast.current.weather_code);
-    let first = |times: &[String]| times.first().and_then(|t| seconds_of_day(t)).ok_or("missing sun times");
-    Ok(Weather {
-        temp: format!("{}°{}", forecast.current.temperature_2m.round(), if unit == "fahrenheit" { 'F' } else { 'C' }),
-        condition,
-        glyph,
-        city: location.city,
-        sunrise: first(&forecast.daily.sunrise)?,
-        sunset: first(&forecast.daily.sunset)?,
-        high: forecast.daily.temperature_2m_max.first().map_or(0, |t| t.round() as i32),
-        low: forecast.daily.temperature_2m_min.first().map_or(0, |t| t.round() as i32),
+/// The bar's reading, taken from the forecast.
+fn reading(f: &Forecast) -> Option<Weather> {
+    let today = f.days.first()?;
+    Some(Weather {
+        temp: format!("{}{}", f.now.temp.round(), f.unit),
+        condition: f.now.condition,
+        glyph: f.now.glyph,
+        city: f.city.clone(),
+        sunrise: today.sunrise,
+        sunset: today.sunset,
+        high: today.high.round() as i32,
+        low: today.low.round() as i32,
     })
 }
 
@@ -293,13 +292,12 @@ struct FullDaily {
     sunset: Vec<String>,
 }
 
-/// The forecast, fetched unless one from the last few minutes will do.
-pub async fn forecast() -> Result<Forecast, Box<dyn std::error::Error>> {
-    if let Some(fresh) = FORECAST.with(|f| f.borrow().as_ref().filter(|(at, _)| at.elapsed() < FORECAST_FRESH).map(|(_, f)| f.clone())) {
-        return Ok(fresh);
-    }
-    let location = location().await?;
-    let fahrenheit = uses_fahrenheit();
+/// Fetches the forecast, and with it the current reading, telling whoever
+/// listens for the reading.
+pub async fn refresh() -> Result<Forecast, Box<dyn std::error::Error>> {
+    let settings = settings();
+    let location = location(&settings.0).await?;
+    let fahrenheit = settings.1;
     let url = format!(
         "https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}&timezone=auto&forecast_days=7\
          &current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,weather_code,is_day\
@@ -313,7 +311,10 @@ pub async fn forecast() -> Result<Forecast, Box<dyn std::error::Error>> {
     );
     let raw: FullForecast = serde_json::from_str(&curl(&url).await?)?;
     let forecast = assemble(raw, location.city, fahrenheit).ok_or("incomplete forecast")?;
-    FORECAST.with(|f| *f.borrow_mut() = Some((Instant::now(), forecast.clone())));
+    let now = reading(&forecast).ok_or("incomplete forecast")?;
+    FORECAST.with(|f| *f.borrow_mut() = Some((Instant::now(), settings, forecast.clone())));
+    CURRENT.with(|c| *c.borrow_mut() = Some(now));
+    LISTENERS.with(|l| l.borrow().iter().for_each(|f| f()));
     Ok(forecast)
 }
 

@@ -3,7 +3,8 @@
 //! curve over the chance of rain; the week as ranges against the week's own
 //! extremes; and the sun's arc between sunrise and sunset.
 //!
-//! The forecast comes from src/weather.rs, which keeps it for ten minutes.
+//! The forecast comes from src/weather.rs, which fetches it every 15 minutes;
+//! the popout opens on the one it has, and asks for a newer one if it's stale.
 
 use std::cell::Cell;
 use std::f64::consts::PI;
@@ -48,23 +49,36 @@ impl WeatherPopout {
         self.popout.set_monitor(monitor);
     }
 
-    /// Opens centred under `x`.
+    /// Opens centred under `x` at once, with the last forecast or else a note
+    /// that one is coming, and fetches a newer one unless it's still fresh.
     pub fn toggle(self: &Rc<Self>, x: f64) {
         if self.popout.is_open() {
             return self.popout.hide();
         }
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
+        let s = self.popout.scale();
+        let cached = weather::cached_forecast();
+        match &cached {
+            Some((f, _)) => self.popout.set_content(&popout::card(&body(s, f, self.popout.hints()))),
+            None => self.popout.set_content(&popout::card(&note(s, "cloud", "Fetching the forecast\u{2026}"))),
+        }
+        self.popout.show(Anchor::Under(x));
+        if cached.as_ref().is_some_and(|(_, fresh)| *fresh) {
+            return;
+        }
         let popout = self.clone();
         glib::spawn_future_local(async move {
-            let forecast = weather::forecast().await;
-            if popout.generation.get() != generation {
+            let forecast = weather::refresh().await;
+            if popout.generation.get() != generation || !popout.popout.is_open() {
                 return;
             }
             let s = popout.popout.scale();
             let body = match forecast {
                 Ok(f) => body(s, &f, popout.popout.hints()),
-                Err(why) => unavailable(s, &why.to_string()),
+                // Keep the older forecast rather than trade it for an error.
+                Err(_) if cached.is_some() => return,
+                Err(why) => note(s, "cloud_off", &format!("Weather is unavailable: {why}")),
             };
             popout.popout.set_content(&popout::card(&body));
             popout.popout.show(Anchor::Under(x));
@@ -96,10 +110,11 @@ fn header(s: f64, glyph: &str, city: &str) -> gtk::Box {
     head
 }
 
-fn unavailable(s: f64, why: &str) -> gtk::Box {
+/// The header and a line in place of the forecast.
+fn note(s: f64, glyph: &str, text: &str) -> gtk::Box {
     let column = column(s);
-    column.append(&header(s, "cloud_off", ""));
-    let note = TextStyle::new(10.5 * s, pango::Weight::Normal, FAINT).label(&format!("Weather is unavailable: {why}"));
+    column.append(&header(s, glyph, ""));
+    let note = TextStyle::new(10.5 * s, pango::Weight::Normal, FAINT).label(text);
     note.set_xalign(0.0);
     note.set_wrap(true);
     column.append(&note);
