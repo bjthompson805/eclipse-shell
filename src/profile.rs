@@ -18,7 +18,7 @@ use gtk4 as gtk;
 use crate::sidebar::{Side, Sidebar};
 use crate::sysstats::{self, Stats};
 use crate::theme::{self, Rgba, TextStyle, CREAM, DIM, FAINT, HAIR, SUBTLE};
-use crate::{config, mark, popout, wallpaper};
+use crate::{config, hint, mark, popout, wallpaper};
 
 /// What doesn't change while the shell runs.
 #[derive(Clone, Default)]
@@ -184,6 +184,7 @@ fn card(s: f64, facts: &Facts, updaters: &mut Vec<Box<dyn Fn(&Stats)>>) -> gtk::
         v.set_ellipsize(pango::EllipsizeMode::End);
         v.set_max_width_chars(1);
         v.set_hexpand(true);
+        hint::float_when_cut(&v, s);
         pair.append(&v);
         grid.attach(&pair, (i % 2) as i32, (i / 2) as i32, 1, 1);
     }
@@ -481,6 +482,7 @@ fn processor(s: f64, name: &str, part: &str) -> (gtk::Box, impl Fn(Option<u32>, 
     part.set_xalign(0.0);
     part.set_ellipsize(pango::EllipsizeMode::End);
     part.set_max_width_chars(1);
+    hint::float_when_cut(&part, s);
     column.append(&part);
     let update = move |load: Option<u32>, temp: Option<u32>| {
         figure.set_text(&load.map_or("–".into(), |l| format!("{l}%")));
@@ -584,6 +586,7 @@ fn spec(s: f64, name: &str, value: &str) -> gtk::Box {
     let value = TextStyle::new(10.5 * s, pango::Weight::Medium, CREAM).label(value);
     value.set_ellipsize(pango::EllipsizeMode::Start);
     value.set_max_width_chars(28);
+    hint::float_when_cut(&value, s);
     row.append(&value);
     row
 }

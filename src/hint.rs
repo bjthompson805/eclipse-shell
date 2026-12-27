@@ -80,15 +80,18 @@ pub fn float_below(widget: &impl IsA<gtk::Widget>, layer: &gtk::Fixed, s: f64, m
 
 /// Shows an ellipsized `label`'s whole text below it while the pointer is
 /// over it, when the ellipsis has cut it short; on the window's hint layer,
-/// as [`float_label`]. Text too long for a pill wraps on a note.
+/// as [`float_label`]. Text too long for a pill, or for a narrow window such
+/// as a sidebar, wraps on a note.
 pub fn float_when_cut(label: &gtk::Label, s: f64) {
     let weak = label.downgrade();
     float(label, find_layer, s, None, move || {
         let label = weak.upgrade().filter(|l| l.layout().is_ellipsized())?;
+        let layer = find_layer(label.upcast_ref())?;
         let text = label.text();
         let hint = pill(s, &text);
-        let widest = 520.0 * s;
-        Some(if f64::from(hint.measure(gtk::Orientation::Horizontal, -1).1) > widest { note(s, &text, 520.0) } else { hint })
+        // Less the note's own padding and a gap at each edge of the layer.
+        let widest = (f64::from(layer.width()) / s - 36.0).clamp(80.0, 520.0);
+        Some(if f64::from(hint.measure(gtk::Orientation::Horizontal, -1).1) > widest * s { note(s, &text, widest) } else { hint })
     });
 }
 
