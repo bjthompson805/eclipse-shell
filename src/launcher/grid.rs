@@ -84,8 +84,11 @@ impl Grid {
                 cr.new_path();
             }
         });
+        // From the top, where a one-line name centres it, so the icons in a
+        // row line up and a second line has room below.
         let column = gtk::Box::new(gtk::Orientation::Vertical, px(6.0));
-        column.set_valign(gtk::Align::Center);
+        column.set_valign(gtk::Align::Start);
+        column.set_margin_top(px(14.0));
         let icon = gtk::Image::builder().pixel_size(px(34.0)).build();
         match app.icon() {
             Some(gicon) => icon.set_from_gicon(&gicon),
@@ -93,6 +96,12 @@ impl Grid {
         }
         column.append(&icon);
         let name = TextStyle::new(10.0 * s, pango::Weight::Normal, CREAM).label(&app.display_name());
+        // Two lines: "Eclipse Shell Walls" and "Eclipse Shell Hub" differ
+        // only past the first.
+        name.set_wrap(true);
+        name.set_wrap_mode(pango::WrapMode::WordChar);
+        name.set_lines(2);
+        name.set_justify(gtk::Justification::Center);
         name.set_ellipsize(pango::EllipsizeMode::End);
         name.set_max_width_chars(1);
         name.set_hexpand(true);
