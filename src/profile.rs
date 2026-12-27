@@ -120,7 +120,9 @@ impl Profile {
         column.append(&sheet(s, &facts, &mut updaters));
 
         // Inset, so the scrollbar doesn't hide against the panel's edge.
-        let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&column).hexpand(true).margin_end(px(6.0)).build();
+        let scroller = crate::scroll::vertical(s, &column);
+        scroller.set_hexpand(true);
+        scroller.set_margin_end(px(6.0));
         let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
         holder.append(&scroller);
         scroller.set_vexpand(true);

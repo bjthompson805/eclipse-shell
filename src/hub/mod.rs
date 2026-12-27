@@ -289,6 +289,10 @@ impl Hub {
         });
 
         let settings = config::load();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, px(10.0));
+        content.set_margin_end(px(12.0));
+        let scroller = crate::scroll::vertical(s, &content);
+        scroller.set_vexpand(true);
         let title = TextStyle::new(15.0 * s, pango::Weight::Bold, BRIGHT).label("");
         title.set_xalign(0.0);
         let about = TextStyle::new(10.5 * s, pango::Weight::Medium, DIM).label("");
@@ -304,8 +308,8 @@ impl Hub {
             query: RefCell::default(),
             binds: keybinds::load(),
             rail: gtk::Box::new(gtk::Orientation::Vertical, px(2.0)),
-            content: gtk::Box::new(gtk::Orientation::Vertical, px(10.0)),
-            scroller: gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build(),
+            content,
+            scroller,
             title,
             about,
             footer: gtk::Box::new(gtk::Orientation::Horizontal, px(12.0)),
@@ -359,8 +363,6 @@ impl Hub {
         close.set_valign(gtk::Align::Start);
         top.append(&close);
         right.append(&top);
-        hub.content.set_margin_end(px(12.0));
-        hub.scroller.set_child(Some(&hub.content));
         right.append(&hub.scroller);
         right.append(&hub.footer);
 

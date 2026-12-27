@@ -28,7 +28,9 @@ pub struct Grid {
 impl Grid {
     pub fn new(s: f64) -> Rc<Self> {
         let grid = gtk::Grid::builder().row_spacing((4.0 * s).round() as i32).column_spacing((4.0 * s).round() as i32).column_homogeneous(true).build();
-        let widget = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&grid).min_content_height(Self::height(s).round() as i32).max_content_height(Self::height(s).round() as i32).build();
+        let widget = crate::scroll::vertical(s, &grid);
+        widget.set_min_content_height(Self::height(s).round() as i32);
+        widget.set_max_content_height(Self::height(s).round() as i32);
         Rc::new(Self { widget, grid, s, apps: RefCell::default(), tiles: RefCell::default(), selected: Cell::new(0), hovered: Cell::new(None), run: RefCell::default() })
     }
 

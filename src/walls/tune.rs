@@ -108,7 +108,8 @@ pub fn show(walls: &Rc<Walls>, path: &Path) {
         }
     });
     side.append(&tune.strip);
-    let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&tune.controls).vexpand(true).build();
+    let scroller = crate::scroll::vertical(s, &tune.controls);
+    scroller.set_vexpand(true);
     side.append(&scroller);
 
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, px(8.0));

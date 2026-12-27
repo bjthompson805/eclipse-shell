@@ -408,12 +408,9 @@ impl NetworkPopout {
                 list.append(&failed);
             }
         }
-        let scroller = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .propagate_natural_height(true)
-            .max_content_height(px(220.0))
-            .child(&list)
-            .build();
+        let scroller = crate::scroll::vertical(s, &list);
+        scroller.set_propagate_natural_height(true);
+        scroller.set_max_content_height(px(220.0));
         section.append(&scroller);
         section
     }

@@ -106,12 +106,9 @@ impl ClipboardPopout {
         let weak = Rc::downgrade(self);
         search.connect_activate(move |_| weak.upgrade().into_iter().for_each(|c| c.copy_selected()));
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let scroller = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .propagate_natural_height(true)
-            .max_content_height(px(440.0))
-            .child(&list)
-            .build();
+        let scroller = crate::scroll::vertical(s, &list);
+        scroller.set_propagate_natural_height(true);
+        scroller.set_max_content_height(px(440.0));
         let count = TextStyle::new(9.5 * s, pango::Weight::Medium, FAINT).label("");
         count.set_hexpand(true);
         count.set_xalign(0.0);

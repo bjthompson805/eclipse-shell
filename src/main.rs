@@ -40,6 +40,7 @@ mod popout;
 mod power;
 mod recorder;
 mod resources_popout;
+mod scroll;
 mod shot;
 mod sysstats;
 mod theme;

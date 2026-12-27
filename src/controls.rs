@@ -240,7 +240,10 @@ impl Controls {
         }
         column.append(&panes);
 
-        let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&column).vexpand(true).margin_end(px(6.0)).build();
+        // Inset, so the scrollbar doesn't hide against the panel's edge.
+        let scroller = crate::scroll::vertical(s, &column);
+        scroller.set_vexpand(true);
+        scroller.set_margin_end(px(6.0));
         let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
         outer.append(&scroller);
         self.sidebar.set_content(&outer);

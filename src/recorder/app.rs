@@ -86,7 +86,8 @@ impl Recorder {
 
         let content = gtk::Box::new(gtk::Orientation::Vertical, px(10.0));
         content.set_margin_end(px(12.0));
-        let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&content).build();
+        let scroller = crate::scroll::vertical(s, &content);
+        scroller.set_vexpand(true);
         body.append(&scroller);
         let foot = TextStyle::new(9.0 * s, pango::Weight::Medium, FAINT).mono().label("~/.config/eclipse-shell/recording.json");
         foot.set_xalign(0.0);

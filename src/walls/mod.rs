@@ -194,7 +194,8 @@ impl Walls {
         head.append(&walls.tabs);
         left.append(&head);
         left.append(&walls.toolbar);
-        let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&walls.grid).vexpand(true).build();
+        let scroller = crate::scroll::vertical(s, &walls.grid);
+        scroller.set_vexpand(true);
         scroller.connect_edge_reached({
             let walls = Rc::downgrade(&walls);
             move |_, edge| {
@@ -220,7 +221,8 @@ impl Walls {
         body.append(&ui::rule_v());
         // Held at its width: a long name or a row of chips would otherwise
         // widen the column at the grid's expense.
-        let side_frame = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&walls.side).width_request(px(SIDE_W)).build();
+        let side_frame = crate::scroll::vertical(s, &walls.side);
+        side_frame.set_width_request(px(SIDE_W));
         let right = gtk::Box::new(gtk::Orientation::Vertical, px(8.0));
         let close_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         close_row.set_halign(gtk::Align::End);
