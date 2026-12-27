@@ -560,6 +560,36 @@ for profile in "$HOME/.profile" "$HOME/.bash_profile" "$HOME/.zprofile"; do
 	fi
 done
 
+# ---- the wallpaper's palette in new terminals --------------------------------
+
+# A palette the shell applies reaches the terminals open then: `wallust cs`
+# writes its colours to each one as escape sequences. It keeps them in
+# ~/.cache/wallust/sequences, and each new terminal's shell writes them out
+# as it starts. Not on the vt console (ttyv*), which doesn't take them. Like
+# the PATH lines, written once and left alone after.
+fish_palette="$HOME/.config/fish/conf.d/eclipse-shell-palette.fish"
+if command -v fish >/dev/null 2>&1 && [ ! -e "$fish_palette" ]; then
+	mkdir -p "$(dirname "$fish_palette")"
+	cat >"$fish_palette" <<'EOF'
+# Written by eclipse-shell's install.sh: the wallpaper's palette in each new
+# terminal. Terminals already open take a new one when it's applied.
+if status is-interactive; and isatty stdout; and not string match -q '/dev/ttyv*' (tty)
+    set -l cache ~/.cache
+    set -q XDG_CACHE_HOME; and set cache $XDG_CACHE_HOME
+    test -r $cache/wallust/sequences; and cat $cache/wallust/sequences
+end
+EOF
+	say "new fish terminals take the wallpaper's palette ($fish_palette)"
+fi
+# bash and zsh, in the startup files of their interactive shells, when in use.
+for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
+	[ -f "$rc" ] || continue
+	if ! grep -qs 'eclipse-shell: the wallpaper' "$rc"; then
+		printf '\n# eclipse-shell: the wallpaper'"'"'s palette in each new terminal (added by its install.sh)\ncase $-:$(tty 2>/dev/null) in *i*:/dev/ttyv*) ;; *i*:/*) cat "${XDG_CACHE_HOME:-$HOME/.cache}/wallust/sequences" 2>/dev/null ;; esac\n' >>"$rc"
+		say "new terminals take the wallpaper's palette in $rc"
+	fi
+done
+
 # ---- PulseAudio apps through PipeWire ----------------------------------------
 
 # Pulse apps (browsers, mpv, GStreamer) reach PipeWire through pipewire-pulse,
