@@ -530,7 +530,8 @@ impl Shot {
                 }
                 None => o.hover.set_visible(false),
             }
-            // The toolbar: under the selection, or over it with no room below.
+            // The toolbar: where the user dragged it, else under the selection,
+            // or over it with no room below.
             let show = st.phase == Phase::Editing && anchor == Some(o.mon) && local.is_some();
             o.toolbar.widget.set_visible(show);
             o.toolbar.update(view.clone());
@@ -542,7 +543,7 @@ impl Shot {
                 if y + th > m.h - 8.0 {
                     y = l.y - th - 12.0;
                 }
-                let y = y.max(8.0);
+                let (x, y) = o.toolbar.moved.get().unwrap_or((x, y.max(8.0)));
                 o.fixed.move_(&o.toolbar.widget, x, y);
             }
             o.area.queue_draw();

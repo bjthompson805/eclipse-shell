@@ -68,6 +68,8 @@ pub struct Toolbar {
     pub widget: gtk::Overlay,
     /// The hover tooltip; it goes in the Fixed last, over the rest.
     pub tip: gtk::Overlay,
+    /// Where the user dragged the toolbar to, in the Fixed's coordinates.
+    pub moved: Rc<Cell<Option<(f64, f64)>>>,
     view: Rc<RefCell<View>>,
     redraw: Vec<gtk::DrawingArea>,
 }
@@ -100,6 +102,74 @@ fn separator() -> gtk::DrawingArea {
         let _ = cr.fill();
     });
     line
+}
+
+/// The handle at the toolbar's left end: two columns of dots.
+fn grip(tip: &Rc<Tip>) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::builder().content_width(16).content_height(32).valign(gtk::Align::Center).build();
+    let hovered = Rc::new(Cell::new(false));
+    area.set_draw_func({
+        let hovered = hovered.clone();
+        move |_, cr, w, h| {
+            theme::set_source(cr, if hovered.get() { SUBTLE } else { Rgba { a: 0.5, ..SUBTLE } });
+            for dx in [-2.5, 2.5] {
+                for dy in [-5.0, 0.0, 5.0] {
+                    cr.arc(f64::from(w) / 2.0 + dx, f64::from(h) / 2.0 + dy, 1.25, 0.0, std::f64::consts::TAU);
+                    let _ = cr.fill();
+                }
+            }
+        }
+    });
+    area.set_cursor_from_name(Some("grab"));
+    popout::on_hover(&area, {
+        let (area, tip) = (area.downgrade(), tip.clone());
+        move |inside| {
+            hovered.set(inside);
+            let Some(area) = area.upgrade() else { return };
+            area.queue_draw();
+            if inside { tip.show(area.upcast_ref(), "Drag to move", "") } else { tip.hide() }
+        }
+    });
+    area
+}
+
+/// Lets `grip` drag `bar` around `fixed`, kept on the screen, and notes in
+/// `moved` where it's put.
+fn drag_by(grip: &gtk::DrawingArea, bar: &gtk::Overlay, fixed: &gtk::Fixed, tip: &Rc<Tip>, moved: &Rc<Cell<Option<(f64, f64)>>>) {
+    let drag = gtk::GestureDrag::new();
+    drag.set_button(gtk::gdk::BUTTON_PRIMARY);
+    // Where on the toolbar it was taken hold of.
+    let held = Rc::new(Cell::new((0.0, 0.0)));
+    drag.connect_drag_begin({
+        let (bar, tip, held) = (bar.downgrade(), tip.clone(), held.clone());
+        move |g, x, y| {
+            let (Some(grip), Some(bar)) = (g.widget(), bar.upgrade()) else { return };
+            let Some(p) = grip.compute_point(&bar, &gtk::graphene::Point::new(x as f32, y as f32)) else { return };
+            held.set((f64::from(p.x()), f64::from(p.y())));
+            grip.set_cursor_from_name(Some("grabbing"));
+            tip.hide();
+        }
+    });
+    drag.connect_drag_update({
+        let (bar, fixed, moved) = (bar.downgrade(), fixed.downgrade(), moved.clone());
+        move |g, dx, dy| {
+            let (Some(grip), Some(bar), Some(fixed), Some((x, y))) = (g.widget(), bar.upgrade(), fixed.upgrade(), g.start_point()) else { return };
+            // The grip moves along with the pointer, so the offsets alone don't
+            // add up: find the pointer on the Fixed, which stays put.
+            let Some(p) = grip.compute_point(&fixed, &gtk::graphene::Point::new((x + dx) as f32, (y + dy) as f32)) else { return };
+            let (hx, hy) = held.get();
+            let limit = |at: f64, room: i32, size: i32| at.clamp(8.0, (f64::from(room - size) - 8.0).max(8.0)).round();
+            let to = (limit(f64::from(p.x()) - hx, fixed.width(), bar.width()), limit(f64::from(p.y()) - hy, fixed.height(), bar.height()));
+            moved.set(Some(to));
+            fixed.move_(&bar, to.0, to.1);
+        }
+    });
+    drag.connect_drag_end(|g, _, _| {
+        if let Some(grip) = g.widget() {
+            grip.set_cursor_from_name(Some("grab"));
+        }
+    });
+    grip.add_controller(drag);
 }
 
 /// ryoshot's hover label: shown the moment a control is hovered, centred
@@ -216,6 +286,8 @@ impl Toolbar {
         row.set_margin_top(6);
         row.set_margin_bottom(6);
         let mut redraw = Vec::new();
+        let grip = grip(&tip);
+        row.append(&grip);
 
         // A 32px square that draws `paint` over a hover tint and calls `pressed`.
         let square = |size: i32, (text, keys): (String, &'static str), paint: Box<dyn Fn(&cairo::Context, f64, bool)>, pressed: Box<dyn Fn()>| {
@@ -329,9 +401,11 @@ impl Toolbar {
             row.append(&icon_button(name, tip, never.clone(), never.clone(), action));
         }
         let widget = glass(&row, 10.0);
+        let moved = Rc::new(Cell::new(None));
+        drag_by(&grip, &widget, fixed, &tip, &moved);
 
         let tip_widget = tip.widget.clone();
-        Rc::new(Self { widget, tip: tip_widget, view, redraw })
+        Rc::new(Self { widget, tip: tip_widget, moved, view, redraw })
     }
 
     pub fn update(&self, view: View) {
