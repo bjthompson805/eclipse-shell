@@ -1,7 +1,6 @@
 //! What the launcher finds for a query. A leading character picks the mode:
 //!
-//!   (none)  apps, then open windows, an answer if it reads as maths, and a
-//!           web search as the last row
+//!   (none)  apps, then open windows, and an answer if it reads as maths
 //!   /       actions (tabs while bare); "/file", "/folder", "/image" and
 //!           "/video" search files
 //!   =       calculator
@@ -73,8 +72,8 @@ pub fn route(query: &str, context: &Context) -> Routed {
             }
             entries.extend(apps::search(&context.apps, query));
             entries.extend(windows::search(&context.windows, query));
-            entries.extend(web::search_entry(query));
-            Routed { section: "RESULTS", entries, tabs: None, empty: "No matches" }
+            // No web search row: under the apps it read as an ad. "?" has it.
+            Routed { section: "RESULTS", entries, tabs: None, empty: "No matches · start with ? to search the web" }
         }
     }
 }

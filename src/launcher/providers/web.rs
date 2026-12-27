@@ -1,6 +1,5 @@
 //! Web search: "?" searches the web (DuckDuckGo unless a leading !bang picks
 //! a site), and shows DuckDuckGo's instant answer above it once it arrives.
-//! A plain query that matches nothing else offers a web search too.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

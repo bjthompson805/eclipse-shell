@@ -8,7 +8,7 @@ use gtk4 as gtk;
 use crate::theme::{self, TextStyle, CREAM, DIM, FAINT};
 
 const MODES: &[(&str, &str, &str)] = &[
-    ("", "apps", "Apps first (most used rise), then open windows and a web search"),
+    ("", "apps", "Apps first (most used rise), then open windows"),
     ("/", "actions", "Shell panels, lock, wallpaper, screenshots, media; ←→ switch tabs"),
     ("/file", "files", "Also /folder, /image and /video, then part of the name"),
     ("=", "calculator", "2^10, sqrt(2), 5!, sin(pi/2); Enter copies the answer"),
