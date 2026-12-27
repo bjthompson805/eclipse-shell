@@ -1,4 +1,4 @@
-//! Clipboard popout (Super+V), dropping from the middle of the bar: a search
+//! Clipboard popout (Super+Alt+V; Super+V is Hyprland's float), dropping from the middle of the bar: a search
 //! field over the clipboard history, newest first, images with a thumbnail.
 //! Typing filters; Up/Down or Tab move the selection; Enter or a click copies
 //! the entry back and closes; Ctrl+X or a row's ✕ deletes. The pointer's

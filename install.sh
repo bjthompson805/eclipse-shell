@@ -678,6 +678,7 @@ bind = SUPER, K, exec, $bin hub keybinds
 bind = SUPER, W, exec, $bin toggle-wallpapers
 bind = SUPER ALT, W, exec, $bin wallpaper-next
 bind = SUPER SHIFT, W, exec, $bin walls
+bind = SUPER ALT, V, exec, $bin toggle-clipboard
 EOF
 		say "added eclipse-shell to Hyprland's startup (~/.config/hypr/hyprland.conf)"
 	else
@@ -695,6 +696,7 @@ EOF
 			bind_free "SUPER + W"         'hl.dsp.exec_cmd(shell .. " toggle-wallpapers")'
 			bind_free "SUPER + ALT + W"   'hl.dsp.exec_cmd(shell .. " wallpaper-next")'
 			bind_free "SUPER + SHIFT + W" 'hl.dsp.exec_cmd(shell .. " walls")'
+			bind_free "SUPER + ALT + V"   'hl.dsp.exec_cmd(shell .. " toggle-clipboard")'
 		)
 		# Print takes a screenshot of a region or window, Shift+Print of a
 		# monitor. Super+Alt+S does Print's, for keyboards without it (a Mac's);
@@ -884,6 +886,7 @@ SUPER + Tab|Super+Tab|overview
 SUPER + D|Super+D|left sidebar
 SUPER + comma|Super+,|eclipse-shell's settings
 SUPER + Escape|Super+Escape|power menu
+SUPER + ALT + V|Super+Alt+V|clipboard history
 SUPER + M|Super+M|quit Hyprland
 SUPER + K|Super+K|keybinds
 EOF
