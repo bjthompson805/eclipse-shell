@@ -15,6 +15,8 @@ use crate::config::state_dir;
 
 const POLL: Duration = Duration::from_secs(120);
 const ENDPOINT: &str = "https://api.anthropic.com/api/oauth/usage";
+/// macOS's keychain tool, in Eclipse FreeBSD's Darling root.
+const SECURITY: &str = "/compat/darling/usr/bin/security";
 const SCAN_DAYS: u64 = 8;
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -299,9 +301,41 @@ fn plan_label(oauth: &OAuth) -> String {
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
+/// What the macOS Claude Code, run through Darling, keeps in the login
+/// keychain in place of `.credentials.json`.
+async fn keychain_credentials() -> Option<String> {
+    // With its own config directory, Claude Code names the entry
+    // differently; the plain name could be another account's.
+    if std::env::var_os("CLAUDE_CONFIG_DIR").is_some() {
+        return None;
+    }
+    let user = glib::user_name();
+    let args = [SECURITY, "find-generic-password", "-a"].map(std::ffi::OsStr::new);
+    let rest = ["-s", "Claude Code-credentials", "-w"].map(std::ffi::OsStr::new);
+    let argv: Vec<_> = args.into_iter().chain([user.as_os_str()]).chain(rest).collect();
+    // Fails at once where Darling isn't installed.
+    let process = gio::Subprocess::newv(&argv, gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE).ok()?;
+    // A locked keychain may wait for a password nobody is asked for.
+    let Ok(result) = glib::future_with_timeout(Duration::from_secs(5), process.communicate_utf8_future(None)).await else {
+        process.force_exit();
+        return None;
+    };
+    let (stdout, _) = result.ok()?;
+    stdout.filter(|_| process.is_successful()).map(String::from)
+}
+
+async fn claude_oauth() -> Option<OAuth> {
+    let parse = |raw: String| serde_json::from_str::<Credentials>(&raw).ok()?.oauth;
+    // The keychain first, as Claude Code does: a `.credentials.json` beside
+    // it is left from another build.
+    if let Some(oauth) = keychain_credentials().await.and_then(parse) {
+        return Some(oauth);
+    }
+    std::fs::read_to_string(claude_dir().join(".credentials.json")).ok().and_then(parse)
+}
+
 async fn fetch_limits() -> Result<(Option<Limit>, Option<Limit>, String), String> {
-    let raw = std::fs::read_to_string(claude_dir().join(".credentials.json")).map_err(|_| "Sign in to Claude Code to see its limits.".to_owned())?;
-    let oauth = serde_json::from_str::<Credentials>(&raw).ok().and_then(|c| c.oauth).ok_or("Sign in to Claude Code to see its limits.")?;
+    let oauth = claude_oauth().await.ok_or("Sign in to Claude Code to see its limits.")?;
     // A curl config file on stdin carries the headers.
     let config = format!(
         "header = \"Authorization: Bearer {}\"\nheader = \"anthropic-beta: oauth-2025-04-20\"\nheader = \"Accept: application/json\"\n",
