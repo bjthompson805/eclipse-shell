@@ -637,13 +637,16 @@ image=$4
 install -o root -g wheel -m 755 "$build/eclipse-shell-priv" /usr/local/libexec/eclipse-shell-priv
 install -o root -g wheel -m 755 "$repo/system/rc.d/eclipse_shell_power" /usr/local/etc/rc.d/eclipse_shell_power
 
-# The sudo rule, checked before it goes live.
-rule=/usr/local/etc/sudoers.d/eclipse-shell
+# The sudo rule, checked before it goes live. The last rule that matches
+# wins, and sudo reads these files in order: as "eclipse-shell" it came before
+# a "wheel" file's rule, which then asked for a password the shell cannot give.
+rule=/usr/local/etc/sudoers.d/zz-eclipse-shell
 if [ -d /usr/local/etc/sudoers.d ]; then
 	printf '%s ALL=(root) NOPASSWD: /usr/local/libexec/eclipse-shell-priv\n' "$user" >"$rule.new"
 	chmod 440 "$rule.new"
 	visudo -cf "$rule.new" >/dev/null
 	mv -f "$rule.new" "$rule"
+	rm -f /usr/local/etc/sudoers.d/eclipse-shell
 fi
 # doas, if that's what this system uses.
 if [ -f /usr/local/etc/doas.conf ] && ! grep -q 'eclipse-shell-priv' /usr/local/etc/doas.conf; then
