@@ -1008,10 +1008,6 @@ impl Shot {
         glib::spawn_future_local(async move {
             this.close();
             let Ok(Some(png)) = png.recv().await else { return notify("Screenshot failed", "Couldn't encode the picture.") };
-            let path = default_path();
-            if let Err(e) = write_file(&path, &png) {
-                eprintln!("eclipse-shell screenshot: {}: {e}", path.display());
-            }
             if gio::spawn_blocking(|| crate::deps::ensure("wl-copy", "wl-clipboard")).await.unwrap_or(false) {
                 clipboard(&png, "image/png");
             }
