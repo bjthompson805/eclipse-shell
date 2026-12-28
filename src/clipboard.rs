@@ -1,10 +1,14 @@
 //! Clipboard history, kept by cliphist. The shell starts the wl-paste
 //! watchers that record each copy (text and images) unless they're running
-//! already, and reads, copies back, deletes and wipes through cliphist.
+//! already, and reads, copies back, deletes and wipes through cliphist. A copy
+//! whose program has gone is put back on the clipboard.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Duration;
 
+use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use gtk4 as gtk;
 
@@ -52,7 +56,81 @@ pub fn start() {
                 eprintln!("eclipse-shell: clipboard history isn't recording: {e}");
             }
         }
+        keep().await;
     });
+}
+
+/// How long to let cliphist record a copy, or another program copy, before
+/// looking.
+const SETTLE: Duration = Duration::from_millis(400);
+
+/// Prints the clipboard's state at each change. wl-paste outlives the shell,
+/// so once nobody reads this it ends itself.
+const WATCH: &str = r#"trap "" PIPE; echo "$CLIPBOARD_STATE" 2>/dev/null || kill "$PPID""#;
+
+/// What of the clipboard's contents the history has.
+#[derive(Default)]
+struct Kept {
+    /// The newest entry there was when last looked at.
+    newest: u64,
+    /// The entry that is on the clipboard now, if it was recorded.
+    current: Option<u64>,
+}
+
+impl Kept {
+    /// A copy has settled, with `newest` the history's newest entry since. A
+    /// copy that cliphist didn't record leaves the newest one as it was.
+    fn settle(&mut self, newest: Option<u64>) {
+        if let Some(id) = newest.filter(|id| *id > self.newest) {
+            self.newest = id;
+            self.current = Some(id);
+        }
+    }
+}
+
+/// Puts the last copy back when the clipboard empties: on Wayland what's
+/// copied goes away with the program it was copied from. Only what the
+/// history has comes back, so nothing marked as sensitive does, nor an entry
+/// that has been deleted.
+async fn keep() {
+    let argv = ["wl-paste", "--watch", "sh", "-c", WATCH].map(std::ffi::OsStr::new);
+    let watcher = match gio::Subprocess::newv(&argv, gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE) {
+        Ok(watcher) => watcher,
+        Err(e) => return eprintln!("eclipse-shell: the clipboard won't outlive the programs copied from: {e}"),
+    };
+    let Some(stdout) = watcher.stdout_pipe() else { return };
+    let lines = gio::DataInputStream::new(&stdout);
+    let kept = Rc::new(RefCell::new(Kept::default()));
+    // Bumped by every change, so what an earlier one started stops.
+    let change = Rc::new(Cell::new(0_u64));
+    let mut copied = false;
+    while let Ok(Some(state)) = lines.read_line_utf8_future(glib::Priority::DEFAULT).await {
+        change.set(change.get() + 1);
+        let emptied = state == "nil" || state == "clear";
+        if !emptied {
+            kept.borrow_mut().current = None;
+            copied = state == "data";
+        }
+        if !copied {
+            continue;
+        }
+        let (kept, change, this) = (kept.clone(), change.clone(), change.get());
+        glib::spawn_future_local(async move {
+            glib::timeout_future(SETTLE).await;
+            let clips = list().await;
+            if change.get() != this {
+                return;
+            }
+            kept.borrow_mut().settle(clips.first().and_then(|c| c.id.parse().ok()));
+            let current = kept.borrow().current;
+            let Some(clip) = clips.iter().find(|c| emptied && current.is_some_and(|id| c.id == id.to_string())) else { return };
+            let mime = clip.image.as_ref().map_or("text/plain;charset=utf-8".to_owned(), |i| format!("image/{}", i.format));
+            let Some(bytes) = decode(&clip.id).await else { return };
+            if change.get() == this {
+                let _ = gio::spawn_blocking(move || put(&bytes, &mime)).await;
+            }
+        });
+    }
 }
 
 /// The history, newest first.
@@ -120,15 +198,20 @@ pub async fn thumbnail(id: &str) -> Option<gdk::Texture> {
     if let Some(known) = THUMBS.with(|t| t.borrow().get(id).cloned()) {
         return Some(known);
     }
+    let texture = gdk::Texture::from_bytes(&decode(id).await?).ok()?;
+    THUMBS.with(|t| t.borrow_mut().insert(id.to_owned(), texture.clone()));
+    Some(texture)
+}
+
+/// An entry's contents.
+async fn decode(id: &str) -> Option<glib::Bytes> {
     let process = gio::Subprocess::newv(
         &["sh", "-c", "printf '%s' \"$1\" | cliphist decode", "sh", id].map(std::ffi::OsStr::new),
         gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE,
     )
     .ok()?;
     let (bytes, _) = process.communicate_future(None).await.ok()?;
-    let texture = gdk::Texture::from_bytes(&bytes?).ok()?;
-    THUMBS.with(|t| t.borrow_mut().insert(id.to_owned(), texture.clone()));
-    Some(texture)
+    bytes.filter(|b| !b.is_empty())
 }
 
 /// Runs `script` with the entry's id on its standard input, as cliphist
@@ -144,6 +227,24 @@ fn run_with_id(script: &str, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_only_what_was_recorded() {
+        let mut kept = Kept::default();
+        kept.settle(Some(7));
+        assert_eq!(kept.current, Some(7));
+        // A copy the history left out: the newest entry isn't it.
+        kept.current = None;
+        kept.settle(Some(7));
+        assert_eq!(kept.current, None);
+        // Nor is the one that's newest after a delete.
+        kept.settle(Some(5));
+        assert_eq!(kept.current, None);
+        kept.settle(Some(8));
+        assert_eq!(kept.current, Some(8));
+        kept.settle(None);
+        assert_eq!(kept.current, Some(8));
+    }
 
     #[test]
     fn reads_text_and_images() {
