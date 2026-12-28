@@ -3,7 +3,6 @@
 //! which encoder this machine will use, a Record button, and every
 //! recording with play, folder and trash. Settings save as they change.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -23,22 +22,7 @@ const CODEC: &[(&str, &str)] = &[("H.264", "h264"), ("HEVC", "hevc"), ("AV1", "a
 const ENCODER: &[(&str, &str)] = &[("GPU (VAAPI)", "gpu"), ("CPU", "cpu")];
 
 pub fn run() -> glib::ExitCode {
-    let app = gtk::Application::builder().application_id(APP_ID).build();
-    let shown: Rc<RefCell<Option<Rc<Recorder>>>> = Rc::default();
-    app.connect_activate(move |app| {
-        if let Some(r) = shown.borrow().as_ref() {
-            r.window.present();
-            return;
-        }
-        let Some(display) = gdk::Display::default() else { return };
-        let provider = gtk::CssProvider::new();
-        provider.load_from_string(crate::TRANSPARENT_WINDOW);
-        gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-        theme::watch_palette();
-        theme::font_settings();
-        *shown.borrow_mut() = Some(Recorder::new(app));
-    });
-    app.run_with_args::<&str>(&[])
+    app_window::run(APP_ID, Recorder::new, |r| &r.window)
 }
 
 struct Recorder {
@@ -57,15 +41,7 @@ impl Recorder {
         let window = gtk::ApplicationWindow::builder().application(app).title("Recorder").default_width(ww).default_height(wh).decorated(false).css_classes(["eclipse-shell"]).build();
         let px = |v: f64| (v * s).round() as i32;
 
-        let back = gtk::DrawingArea::new();
-        back.set_draw_func(|_, cr, _, _| {
-            theme::set_source(cr, theme::palette().base);
-            let _ = cr.paint();
-        });
-        theme::on_palette_change({
-            let back = back.downgrade();
-            move || back.upgrade().into_iter().for_each(|b| b.queue_draw())
-        });
+        let back = app_window::background();
 
         let body = gtk::Box::new(gtk::Orientation::Vertical, px(12.0));
         body.set_margin_start(px(20.0));

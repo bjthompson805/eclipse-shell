@@ -15,7 +15,7 @@ use gtk::{cairo, gdk, glib, pango};
 use gtk4 as gtk;
 
 use crate::hint;
-use crate::popout::{self, on_hover, Anchor, Popout};
+use crate::popout::{self, Anchor, Popout};
 use crate::theme::{self, TextStyle, CREAM, DIM, FLAME, HAIR, ICON_DIM, MOON_GLOW, SUBTLE, SUN_GOLD};
 use crate::config;
 use crate::weather::{self, Day, Forecast, Hour};
@@ -166,14 +166,7 @@ fn body(s: f64, f: &Forecast, hints: &gtk::Fixed) -> gtk::Box {
 fn info(s: f64, hints: &gtk::Fixed, help: &'static str) -> gtk::Label {
     let glyph = theme::icon_glyph("info", 13.0 * s, ICON_DIM);
     glyph.set_valign(gtk::Align::Center);
-    on_hover(&glyph, {
-        let glyph = glyph.downgrade();
-        move |inside| {
-            if let Some(g) = glyph.upgrade() {
-                g.set_attributes(theme::icon_glyph("info", 13.0 * s, if inside { CREAM } else { ICON_DIM }).attributes().as_ref());
-            }
-        }
-    });
+    popout::light_glyph(&glyph, &glyph, "info", 13.0 * s, ICON_DIM);
     hint::float_below(&glyph, hints, s, move || hint::note(s, help, 260.0));
     glyph
 }

@@ -200,7 +200,7 @@ fn pactl(what: &str) -> Option<String> {
 }
 
 fn log_path() -> PathBuf {
-    glib::user_state_dir().join("eclipse-shell").join("recorder.log")
+    crate::config::state_dir().join("recorder.log")
 }
 
 /// The capture process's output, and ffmpeg's, kept for when a recording

@@ -8,9 +8,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 
-use gtk::glib;
-use gtk4 as gtk;
-
+use crate::config::state_dir;
 use crate::launcher::results::{Entry, Icon};
 
 /// (id, name, stream)
@@ -30,7 +28,7 @@ const STATIONS: &[(&str, &str, &str)] = &[
 const MPRIS: &[&str] = &["/usr/local/lib/mpv/mpris.so", "/usr/local/share/mpv/scripts/mpris.so", "/usr/local/lib/mpv-mpris/mpris.so"];
 
 fn state_file() -> PathBuf {
-    glib::user_state_dir().join("eclipse-shell").join("radio.json")
+    state_dir().join("radio.json")
 }
 
 /// The station on air, if its mpv is still running.

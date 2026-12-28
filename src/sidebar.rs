@@ -375,38 +375,13 @@ impl Sidebar {
             cr.translate(w, 0.0);
             cr.scale(-1.0, 1.0);
         }
-        let palette = theme::palette();
         let reach = self.reach(self.openness.borrow().value);
         let radius = config::get().frame_radius;
         // The hole runs on past the surface's far side and from its top (the
         // bar's underside) to the bottom frame edge.
         let bottom = h - config::get().frame_edge;
-        let hole = |cr: &cairo::Context, inset: f64| {
+        theme::frame_with_hole(cr, w, h, |cr, inset| {
             theme::rounded_rect(cr, reach + inset, OVERLAP + inset, w + radius * 2.0, bottom - OVERLAP - 2.0 * inset, (radius - inset).max(0.0));
-        };
-
-        cr.set_fill_rule(cairo::FillRule::EvenOdd);
-        cr.rectangle(0.0, 0.0, w, h);
-        hole(cr, 0.0);
-        theme::set_source(cr, palette.base);
-        let _ = cr.fill();
-
-        let _ = cr.save();
-        hole(cr, 0.0);
-        cr.clip();
-        let size = config::get().shadow_size;
-        cr.set_line_width(1.0);
-        for step in 0..size as i32 {
-            let falloff = 1.0 - f64::from(step) / size;
-            hole(cr, f64::from(step) + 0.5);
-            cr.set_source_rgba(0.0, 0.0, 0.0, config::get().shadow_strength * 0.35 * falloff * falloff);
-            let _ = cr.stroke();
-        }
-        let _ = cr.restore();
-
-        hole(cr, 0.0);
-        cr.set_line_width(config::get().frame_border_width);
-        theme::set_source(cr, palette.edge);
-        let _ = cr.stroke();
+        });
     }
 }

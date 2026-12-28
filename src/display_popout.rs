@@ -14,6 +14,8 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use gtk4 as gtk;
 
+use crate::command::output;
+use crate::config::state_dir;
 use crate::fader::{self, Fader};
 use crate::hyprland;
 use crate::popout::{self, Anchor, Popout};
@@ -138,9 +140,7 @@ pub fn panel_device() -> Option<String> {
 
 pub async fn read_brightness() -> Option<f64> {
     let dev = panel_device()?;
-    let process = gio::Subprocess::newv(&["backlight", "-f", &dev, "-q"].map(std::ffi::OsStr::new), gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE).ok()?;
-    let (stdout, _) = process.communicate_utf8_future(None).await.ok()?;
-    let percent: f64 = stdout?.trim().parse().ok()?;
+    let percent: f64 = output(&["backlight", "-f", &dev, "-q"]).await?.trim().parse().ok()?;
     LAST_BRIGHTNESS.set(Some(percent / 100.0));
     Some(percent / 100.0)
 }
@@ -188,10 +188,6 @@ pub async fn step_brightness(up: bool) {
     if let Some(p) = spawn_set(value) {
         let _ = p.wait_future().await;
     }
-}
-
-fn state_dir() -> PathBuf {
-    glib::user_state_dir().join("eclipse-shell")
 }
 
 fn vibrance_file() -> PathBuf {

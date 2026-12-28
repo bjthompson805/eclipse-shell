@@ -219,14 +219,7 @@ impl BluetoothPopout {
             return theme::icon_glyph("refresh", 16.0 * s, FLAME);
         }
         let button = theme::icon_glyph("refresh", 16.0 * s, ICON_DIM);
-        on_hover(&button, {
-            let button = button.downgrade();
-            move |inside| {
-                if let Some(b) = button.upgrade() {
-                    b.set_attributes(theme::icon_glyph("refresh", 16.0 * s, if inside { CREAM } else { ICON_DIM }).attributes().as_ref());
-                }
-            }
-        });
+        popout::light_glyph(&button, &button, "refresh", 16.0 * s, ICON_DIM);
         let bt = Rc::downgrade(self);
         on_click(&button, move || bt.upgrade().into_iter().for_each(|b| b.scan()));
         button
@@ -281,16 +274,10 @@ impl BluetoothPopout {
             let hint = hint::pill(s, "Forget");
             hint.set_visible(false);
             on_hover(&button, {
-                let (button, hint) = (button.downgrade(), hint.downgrade());
-                move |inside| {
-                    if let Some(b) = button.upgrade() {
-                        b.set_attributes(theme::icon_glyph("close", 14.0 * s, if inside { CREAM } else { ICON_DIM }).attributes().as_ref());
-                    }
-                    if let Some(h) = hint.upgrade() {
-                        h.set_visible(inside);
-                    }
-                }
+                let hint = hint.downgrade();
+                move |inside| hint.upgrade().into_iter().for_each(|h| h.set_visible(inside))
             });
+            popout::light_glyph(&button, &button, "close", 14.0 * s, ICON_DIM);
             content.append(&hint);
             content.append(&button);
             forget = Some(button);

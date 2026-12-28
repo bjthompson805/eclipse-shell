@@ -20,7 +20,7 @@ use gtk::{gdk, gio, glib, pango};
 use gtk4 as gtk;
 
 use crate::command::HELPER;
-use crate::popout::{self, note, on_click, on_hover, Anchor, Popout};
+use crate::popout::{self, note, on_click, Anchor, Popout};
 use crate::theme::{self, TextStyle, CREAM, FAINT, FLAME, ICON_DIM, SUBTLE};
 use crate::wifi::{self, Network, Status};
 
@@ -367,14 +367,7 @@ impl NetworkPopout {
             if !scanning {
                 let network = Rc::downgrade(self);
                 on_click(&refresh, move || network.upgrade().into_iter().for_each(|n| n.rescan()));
-                on_hover(&refresh, {
-                    let refresh = refresh.downgrade();
-                    move |inside| {
-                        if let Some(r) = refresh.upgrade() {
-                            r.set_attributes(theme::icon_glyph("refresh", 16.0 * s, if inside { CREAM } else { ICON_DIM }).attributes().as_ref());
-                        }
-                    }
-                });
+                popout::light_glyph(&refresh, &refresh, "refresh", 16.0 * s, ICON_DIM);
             }
             head.append(&refresh);
         }

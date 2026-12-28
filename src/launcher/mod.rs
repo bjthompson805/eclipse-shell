@@ -21,12 +21,13 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, graphene, gsk, pango};
 use gtk4 as gtk;
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use gtk4_layer_shell::{KeyboardMode, LayerShell};
 
 use crate::anim::{self, Easing, Tween, MORPH};
 use crate::config;
 use crate::hyprland;
 use crate::mark;
+use crate::overlay;
 use crate::theme::{self, TextStyle, CHIP_FILL, CREAM, FAINT, HAIR, ICON_DIM, SCRIM};
 use results::ResultList;
 
@@ -87,17 +88,9 @@ pub struct Launcher {
 
 impl Launcher {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
-        let window = gtk::ApplicationWindow::builder().application(app).css_classes(["eclipse-shell"]).build();
-        window.init_layer_shell();
-        window.set_namespace(Some(NAMESPACE));
-        window.set_layer(Layer::Overlay);
-        // Held until the window unmaps, so the keyboard returns cleanly to
-        // the focused app after the close animation.
-        window.set_keyboard_mode(KeyboardMode::Exclusive);
-        for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-            window.set_anchor(edge, true);
-        }
-        window.set_exclusive_zone(-1);
+        // The keyboard is held until the window unmaps, so it returns cleanly
+        // to the focused app after the close animation.
+        let window = overlay::window(app, NAMESPACE, KeyboardMode::Exclusive);
 
         let scrim = gtk::DrawingArea::new();
         let stage = gtk::Fixed::new();

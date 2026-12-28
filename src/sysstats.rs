@@ -12,8 +12,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use gtk::{gio, glib};
+use gtk::glib;
 use gtk4 as gtk;
+
+use crate::command::output;
 
 const POLL: Duration = Duration::from_secs(2);
 const DISK_EVERY: u32 = 10;
@@ -125,9 +127,9 @@ pub fn start() {
         let mut prev_gpu: Option<([Option<f64>; 3], Instant)> = None;
         let mut tick = 0u32;
         loop {
-            let values = run(&[&["sysctl", "-i"][..], SYSCTLS].concat()).await.unwrap_or_default();
+            let values = output(&[&["sysctl", "-i"][..], SYSCTLS].concat()).await.unwrap_or_default();
             let io = match &disk_device {
-                Some(dev) => run(&["iostat", "-I", "-x", "-d", dev]).await.and_then(|t| parse_iostat(&t, dev)),
+                Some(dev) => output(&["iostat", "-I", "-x", "-d", dev]).await.and_then(|t| parse_iostat(&t, dev)),
                 None => None,
             };
             let disk = if tick % DISK_EVERY == 0 { Some(read_disk().await) } else { None };
@@ -250,7 +252,7 @@ case "$src" in
 esac
 d=${d#/dev/}
 echo "$d" | sed -E 's/(p[0-9]+|s[0-9]+[a-h]?)$//'"#;
-    let device = run(&["sh", "-c", script]).await?.trim().to_owned();
+    let device = output(&["sh", "-c", script]).await?.trim().to_owned();
     (!device.is_empty()).then_some(device)
 }
 
@@ -263,7 +265,7 @@ fn parse_iostat(text: &str, device: &str) -> Option<(f64, f64)> {
 
 /// Use of the filesystem holding $HOME, as "used of total" in df's units.
 async fn read_disk() -> Option<Disk> {
-    let text = run(&["sh", "-c", "df -h \"$HOME\" | awk 'NR==2{print $5, $3, $2}'"]).await?;
+    let text = output(&["sh", "-c", "df -h \"$HOME\" | awk 'NR==2{print $5, $3, $2}'"]).await?;
     let mut fields = text.split_whitespace();
     let percent = fields.next()?.trim_end_matches('%').parse().ok()?;
     Some(Disk { percent, used: fields.next()?.to_owned(), total: fields.next()?.to_owned() })
@@ -271,7 +273,7 @@ async fn read_disk() -> Option<Disk> {
 
 async fn top_processes() -> Vec<(f64, String)> {
     // One "-o" per column: FreeBSD reads anything after "pcpu=" as its header.
-    let Some(text) = run(&["ps", "-ax", "-r", "-o", "pcpu=", "-o", "comm="]).await else { return Vec::new() };
+    let Some(text) = output(&["ps", "-ax", "-r", "-o", "pcpu=", "-o", "comm="]).await else { return Vec::new() };
     text.lines()
         .filter_map(|l| {
             let (cpu, name) = l.trim_start().split_once(char::is_whitespace)?;
@@ -281,13 +283,6 @@ async fn top_processes() -> Vec<(f64, String)> {
         .filter(|(_, name)| name != "idle")
         .take(TOP_PROCESSES)
         .collect()
-}
-
-async fn run(argv: &[&str]) -> Option<String> {
-    let argv: Vec<&std::ffi::OsStr> = argv.iter().map(std::ffi::OsStr::new).collect();
-    let process = gio::Subprocess::newv(&argv, gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE).ok()?;
-    let (stdout, _) = process.communicate_utf8_future(None).await.ok()?;
-    stdout.map(String::from)
 }
 
 #[cfg(test)]

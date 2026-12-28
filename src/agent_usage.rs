@@ -11,6 +11,8 @@ use gtk::{gio, glib};
 use gtk4 as gtk;
 use serde::{Deserialize, Serialize};
 
+use crate::config::state_dir;
+
 const POLL: Duration = Duration::from_secs(120);
 const ENDPOINT: &str = "https://api.anthropic.com/api/oauth/usage";
 const SCAN_DAYS: u64 = 8;
@@ -98,10 +100,6 @@ thread_local! {
     static READINGS: RefCell<Readings> = RefCell::new(load_state("agent-usage-cache.json"));
     static LISTENERS: RefCell<Vec<Box<dyn Fn()>>> = RefCell::default();
     static WAKE: RefCell<Option<async_channel::Sender<bool>>> = RefCell::default();
-}
-
-fn state_dir() -> PathBuf {
-    glib::user_state_dir().join("eclipse-shell")
 }
 
 fn load_state<T: serde::de::DeserializeOwned + Default>(file: &str) -> T {

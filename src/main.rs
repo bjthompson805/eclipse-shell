@@ -30,6 +30,7 @@ mod network_popout;
 mod notch;
 mod notifications;
 mod osd;
+mod overlay;
 mod profile;
 mod sidebar;
 mod mixer_popout;

@@ -368,6 +368,37 @@ pub fn rounded_rect(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64)
     cr.close_path();
 }
 
+/// The screen frame's surface over `w` by `h`, with a hole in it: an edge line
+/// around the hole and a shadow falling into it. `hole` adds the hole's
+/// outline to the path, drawn in by the inset it's given.
+pub fn frame_with_hole(cr: &cairo::Context, w: f64, h: f64, hole: impl Fn(&cairo::Context, f64)) {
+    let palette = palette();
+    let config = config::get();
+    cr.set_fill_rule(cairo::FillRule::EvenOdd);
+    cr.rectangle(0.0, 0.0, w, h);
+    hole(cr, 0.0);
+    set_source(cr, palette.base);
+    let _ = cr.fill();
+
+    let _ = cr.save();
+    hole(cr, 0.0);
+    cr.clip();
+    let size = config.shadow_size;
+    cr.set_line_width(1.0);
+    for step in 0..size as i32 {
+        let falloff = 1.0 - f64::from(step) / size;
+        hole(cr, f64::from(step) + 0.5);
+        cr.set_source_rgba(0.0, 0.0, 0.0, config.shadow_strength * 0.35 * falloff * falloff);
+        let _ = cr.stroke();
+    }
+    let _ = cr.restore();
+
+    hole(cr, 0.0);
+    cr.set_line_width(config.frame_border_width);
+    set_source(cr, palette.edge);
+    let _ = cr.stroke();
+}
+
 /// A tiny strip of a wallpaper's palette, top-left at (x, y): small enough to
 /// sit on the picture without hiding it, on a dark rim that keeps it clear
 /// against any picture.

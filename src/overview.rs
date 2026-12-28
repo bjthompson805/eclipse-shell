@@ -14,7 +14,7 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{cairo, gdk, gio, glib, graphene, pango};
 use gtk4 as gtk;
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use gtk4_layer_shell::{KeyboardMode, LayerShell};
 
 use crate::anim::{self, Easing, Tween, MORPH};
 use crate::capture::{self, Job};
@@ -22,7 +22,7 @@ use crate::hint;
 use crate::hyprland::{self, Layout, Placed, Screen};
 use crate::popout::{self, on_hover};
 use crate::theme::{self, TextStyle, BRIGHT, CREAM, SUBTLE};
-use crate::{config, icons, notch, wallpaper};
+use crate::{config, icons, notch, overlay, wallpaper};
 
 const NAMESPACE: &str = "eclipse-shell-overview";
 const FADE_MS: f64 = 180.0;
@@ -77,15 +77,7 @@ pub struct Overview {
 
 impl Overview {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
-        let window = gtk::ApplicationWindow::builder().application(app).css_classes(["eclipse-shell"]).build();
-        window.init_layer_shell();
-        window.set_namespace(Some(NAMESPACE));
-        window.set_layer(Layer::Overlay);
-        window.set_keyboard_mode(KeyboardMode::Exclusive);
-        for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-            window.set_anchor(edge, true);
-        }
-        window.set_exclusive_zone(-1);
+        let window = overlay::window(app, NAMESPACE, KeyboardMode::Exclusive);
         hyprland::keep(|| hyprland::eval(&format!("hl.layer_rule({{ name = \"{NAMESPACE}-blur\", match = {{ namespace = \"{NAMESPACE}\" }}, blur = true, no_anim = true }})")));
 
         let backdrop = gtk::DrawingArea::new();

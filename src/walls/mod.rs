@@ -26,7 +26,7 @@ use gtk::{cairo, gdk, gio, glib, pango};
 use gtk4 as gtk;
 
 use crate::theme::{self, Rgba, TextStyle, BRIGHT, CREAM, DIM, FAINT, HAIR};
-use crate::{config, hyprland, mark, popout, wallpaper};
+use crate::{app_window, config, hyprland, mark, popout, wallpaper};
 use sources::{Browse, Item, Kind, Query, Source};
 use video::Player;
 
@@ -36,22 +36,7 @@ const TILE_H: f64 = 100.0;
 const SIDE_W: f64 = 440.0;
 
 pub fn run() -> glib::ExitCode {
-    let app = gtk::Application::builder().application_id(APP_ID).build();
-    let shown: Rc<RefCell<Option<Rc<Walls>>>> = Rc::default();
-    app.connect_activate(move |app| {
-        if let Some(walls) = shown.borrow().as_ref() {
-            walls.window.present();
-            return;
-        }
-        let Some(display) = gdk::Display::default() else { return };
-        let provider = gtk::CssProvider::new();
-        provider.load_from_string(crate::TRANSPARENT_WINDOW);
-        gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-        theme::watch_palette();
-        theme::font_settings();
-        *shown.borrow_mut() = Some(Walls::new(app));
-    });
-    app.run_with_args::<&str>(&[])
+    app_window::run(APP_ID, Walls::new, |w| &w.window)
 }
 
 pub struct Walls {
@@ -107,15 +92,7 @@ impl Walls {
         let window = gtk::ApplicationWindow::builder().application(app).title("Walls").default_width(ww).default_height(wh).decorated(false).css_classes(["eclipse-shell"]).build();
         let px = |v: f64| (v * s).round() as i32;
 
-        let back = gtk::DrawingArea::new();
-        back.set_draw_func(|_, cr, _, _| {
-            theme::set_source(cr, theme::palette().base);
-            let _ = cr.paint();
-        });
-        theme::on_palette_change({
-            let back = back.downgrade();
-            move || back.upgrade().into_iter().for_each(|b| b.queue_draw())
-        });
+        let back = app_window::background();
 
         let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         // Rows: the controls, then (wallhaven's Top and Search) their options.

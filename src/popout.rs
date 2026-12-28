@@ -12,11 +12,11 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use gtk4 as gtk;
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use gtk4_layer_shell::{KeyboardMode, LayerShell};
 
 use crate::anim::{self, Easing, Tween};
 use crate::theme::{self, DIM, TextStyle};
-use crate::{config, hint, hyprland, mark, notch};
+use crate::{config, hint, hyprland, mark, notch, overlay};
 
 const OPEN_MS: f64 = 500.0;
 const CLOSE_MS: f64 = 420.0;
@@ -64,15 +64,7 @@ pub struct Popout {
 
 impl Popout {
     pub fn new(app: &gtk::Application, namespace: &str) -> Rc<Self> {
-        let window = gtk::ApplicationWindow::builder().application(app).css_classes(["eclipse-shell"]).build();
-        window.init_layer_shell();
-        window.set_namespace(Some(namespace));
-        window.set_layer(Layer::Overlay);
-        window.set_keyboard_mode(KeyboardMode::Exclusive);
-        for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-            window.set_anchor(edge, true);
-        }
-        window.set_exclusive_zone(-1);
+        let window = overlay::window(app, namespace, KeyboardMode::Exclusive);
         // The popout animates itself; Hyprland's own layer animations would
         // pop it open and leave a ghost fading out after it closes.
         let namespace = namespace.to_owned();
@@ -529,6 +521,17 @@ pub fn on_hover(widget: &impl IsA<gtk::Widget>, f: impl Fn(bool) + 'static) {
     });
     motion.connect_leave(move |_| f(false));
     widget.add_controller(motion);
+}
+
+/// Brightens `icon`, the glyph `name` at `px`, from `rest` to cream while the
+/// pointer is over `on`: the icon itself, or a button it sits in.
+pub fn light_glyph(on: &impl IsA<gtk::Widget>, icon: &gtk::Label, name: &str, px: f64, rest: theme::Rgba) {
+    let (icon, name) = (icon.downgrade(), name.to_owned());
+    on_hover(on, move |inside| {
+        if let Some(icon) = icon.upgrade() {
+            icon.set_attributes(theme::icon_glyph(&name, px, if inside { theme::CREAM } else { rest }).attributes().as_ref());
+        }
+    });
 }
 
 /// Calls `f` when `widget` is clicked, and shows a pointer over it.

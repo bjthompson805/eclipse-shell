@@ -262,22 +262,8 @@ fn refresh_button(s: f64, busy: bool) -> gtk::Label {
     if busy {
         return button;
     }
-    button.set_cursor_from_name(Some("pointer"));
-    let click = gtk::GestureClick::new();
-    click.connect_released(|_, _, _, _| agent_usage::refresh_now());
-    button.add_controller(click);
-    let motion = gtk::EventControllerMotion::new();
-    motion.connect_enter(move |m, _, _| {
-        if let Some(label) = m.widget().and_downcast::<gtk::Label>() {
-            label.set_attributes(theme::icon_glyph("refresh", 16.0 * s, CREAM).attributes().as_ref());
-        }
-    });
-    motion.connect_leave(move |m| {
-        if let Some(label) = m.widget().and_downcast::<gtk::Label>() {
-            label.set_attributes(theme::icon_glyph("refresh", 16.0 * s, color).attributes().as_ref());
-        }
-    });
-    button.add_controller(motion);
+    popout::on_click(&button, || agent_usage::refresh_now());
+    popout::light_glyph(&button, &button, "refresh", 16.0 * s, color);
     button
 }
 

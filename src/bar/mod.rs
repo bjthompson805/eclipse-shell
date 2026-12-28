@@ -326,36 +326,11 @@ fn set_input_rect(window: &impl IsA<gtk::Native>, width: i32, height: i32) {
 /// The frame: a solid surface around the screen with a rounded window-shaped
 /// hole, an edge line around the hole, and a shadow falling into it.
 fn draw_frame(cr: &cairo::Context, w: f64, h: f64, top: f64) {
-    let palette = theme::palette();
     let edge = config::get().frame_edge;
     let (hx, hy, hw, hh) = (edge, top, w - 2.0 * edge, h - top - edge);
-    let hole = |cr: &cairo::Context, inset: f64| {
+    theme::frame_with_hole(cr, w, h, |cr, inset| {
         theme::rounded_rect(cr, hx + inset, hy + inset, hw - 2.0 * inset, hh - 2.0 * inset, (config::get().frame_radius - inset).max(0.0));
-    };
-
-    cr.set_fill_rule(cairo::FillRule::EvenOdd);
-    cr.rectangle(0.0, 0.0, w, h);
-    hole(cr, 0.0);
-    theme::set_source(cr, palette.base);
-    let _ = cr.fill();
-
-    let _ = cr.save();
-    hole(cr, 0.0);
-    cr.clip();
-    let size = config::get().shadow_size;
-    cr.set_line_width(1.0);
-    for step in 0..size as i32 {
-        let falloff = 1.0 - f64::from(step) / size;
-        hole(cr, f64::from(step) + 0.5);
-        cr.set_source_rgba(0.0, 0.0, 0.0, config::get().shadow_strength * 0.35 * falloff * falloff);
-        let _ = cr.stroke();
-    }
-    let _ = cr.restore();
-
-    hole(cr, 0.0);
-    cr.set_line_width(config::get().frame_border_width);
-    theme::set_source(cr, palette.edge);
-    let _ = cr.stroke();
+    });
 }
 
 /// The band: mark, workspaces, system stats, agent usage and title on the left, the clock centred, and

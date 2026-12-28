@@ -27,9 +27,9 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{cairo, gdk, gio, glib, pango};
 use gtk4 as gtk;
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use gtk4_layer_shell::{KeyboardMode, LayerShell};
 
-use crate::hyprland;
+use crate::{hyprland, overlay};
 use crate::theme::{self, Rgba, TextStyle};
 use ann::{Ann, Kind, Model};
 use toolbar::{Action, Toolbar, View};
@@ -338,15 +338,7 @@ impl Shot {
         let monitors: Vec<gdk::Monitor> = gdk::Display::default().map(|d| d.monitors().iter::<gdk::Monitor>().filter_map(Result::ok).collect()).unwrap_or_default();
         let mut overlays = Vec::new();
         for (i, mon) in self.mons.iter().enumerate() {
-            let window = gtk::ApplicationWindow::builder().application(app).css_classes(["eclipse-shell"]).build();
-            window.init_layer_shell();
-            window.set_namespace(Some("eclipse-shell-screenshot"));
-            window.set_layer(Layer::Overlay);
-            window.set_keyboard_mode(KeyboardMode::Exclusive);
-            window.set_exclusive_zone(-1);
-            for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-                window.set_anchor(edge, true);
-            }
+            let window = overlay::window(app, "eclipse-shell-screenshot", KeyboardMode::Exclusive);
             window.set_monitor(monitors.iter().find(|m| m.connector().as_deref() == Some(mon.name.as_str())));
 
             let picture = gtk::Picture::for_paintable(&mon.texture);

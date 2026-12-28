@@ -21,11 +21,11 @@ use std::time::{Duration, Instant};
 use gtk::prelude::*;
 use gtk::{cairo, gdk, glib, pango};
 use gtk4 as gtk;
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use gtk4_layer_shell::{KeyboardMode, LayerShell};
 
 use super::{active, chooser_open, clock_label, elapsed, elapsed_text, icon_button, pulse_dot, region, starting, RED};
 use crate::theme::{self, TextStyle, CREAM, FAINT, SUBTLE};
-use crate::{config, hyprland, notch, popout};
+use crate::{config, hyprland, notch, overlay, popout};
 
 const NAMESPACE: &str = "eclipse-shell-recorder";
 const MELT: Duration = Duration::from_millis(200);
@@ -104,15 +104,7 @@ pub struct Hud {
 
 impl Hud {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
-        let window = gtk::ApplicationWindow::builder().application(app).css_classes(["eclipse-shell"]).build();
-        window.init_layer_shell();
-        window.set_namespace(Some(NAMESPACE));
-        window.set_layer(Layer::Overlay);
-        window.set_keyboard_mode(KeyboardMode::None);
-        for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-            window.set_anchor(edge, true);
-        }
-        window.set_exclusive_zone(-1);
+        let window = overlay::window(app, NAMESPACE, KeyboardMode::None);
         let fixed = gtk::Fixed::new();
         let shape = gtk::DrawingArea::new();
         shape.set_can_target(false);

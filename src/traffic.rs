@@ -10,8 +10,10 @@ use std::collections::VecDeque;
 use std::ffi::CStr;
 use std::time::{Duration, Instant};
 
-use gtk::{gio, glib};
+use gtk::glib;
 use gtk4 as gtk;
+
+use crate::command::output;
 
 const TICK: Duration = Duration::from_millis(1500);
 const ROUTE_EVERY: u32 = 10;
@@ -106,13 +108,7 @@ pub fn start() {
 }
 
 async fn default_route() -> String {
-    let Ok(process) = gio::Subprocess::newv(
-        &["route", "-n", "get", "default"].map(std::ffi::OsStr::new),
-        gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE,
-    ) else {
-        return String::new();
-    };
-    let Ok((Some(out), _)) = process.communicate_utf8_future(None).await else { return String::new() };
+    let Some(out) = output(&["route", "-n", "get", "default"]).await else { return String::new() };
     out.lines().find_map(|l| l.trim().strip_prefix("interface:")).unwrap_or("").trim().to_owned()
 }
 

@@ -10,10 +10,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gtk::prelude::*;
-use gtk::{gdk, gio, glib, pango};
+use gtk::{gdk, glib, pango};
 use gtk4 as gtk;
 use serde::Deserialize;
 
+use crate::command::output;
 use crate::popout::{self, Anchor, Popout};
 use crate::theme::{TextStyle, CREAM, DIM, SUBTLE};
 use crate::{hyprland, icons};
@@ -216,10 +217,8 @@ async fn sample(pid: i32) -> Process {
         return Process::default();
     }
     let pid = pid.to_string();
-    let argv = ["ps", "-o", "pcpu=", "-o", "rss=", "-o", "args=", "-p", &pid].map(std::ffi::OsStr::new);
-    let Ok(child) = gio::Subprocess::newv(&argv, gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE) else { return Process::default() };
-    let Ok((Some(out), _)) = child.communicate_utf8_future(None).await else { return Process::default() };
     // One "-o" per column: FreeBSD reads anything after "pcpu=" as its header.
+    let Some(out) = output(&["ps", "-o", "pcpu=", "-o", "rss=", "-o", "args=", "-p", &pid]).await else { return Process::default() };
     // "  0.3  51234 kitty --single-instance": the command is the rest of the line.
     let line = out.trim_start();
     let Some((cpu, rest)) = line.split_once(char::is_whitespace) else { return Process::default() };

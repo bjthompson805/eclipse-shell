@@ -20,11 +20,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gtk::prelude::*;
-use gtk::{cairo, gdk, gio, glib, pango};
+use gtk::{cairo, gdk, glib, pango};
 use gtk4 as gtk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::anim::{self, Easing, Tween, MORPH};
+use crate::command::output;
 use crate::theme::{self, TextStyle, CREAM, DIM, FAINT, HAIR, ICON_DIM};
 use crate::{config, hyprland, notch};
 
@@ -231,16 +232,8 @@ async fn read_level(volume: bool) -> Option<(f64, bool)> {
     if !volume {
         return Some((crate::display_popout::read_brightness().await?, false));
     }
-    let argv: &[&str] = &["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"];
-    let argv: Vec<&std::ffi::OsStr> = argv.iter().map(std::ffi::OsStr::new).collect();
-    let process = gio::Subprocess::newv(&argv, gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE).ok()?;
-    let (stdout, _) = process.communicate_utf8_future(None).await.ok()?;
-    let stdout = stdout?;
-    if volume {
-        // "Volume: 0.34" or "Volume: 0.34 [MUTED]"
-        let value: f64 = stdout.split_whitespace().nth(1)?.parse().ok()?;
-        Some((value, stdout.contains("[MUTED]")))
-    } else {
-        Some((stdout.trim().parse::<f64>().ok()? / 100.0, false))
-    }
+    // "Volume: 0.34" or "Volume: 0.34 [MUTED]"
+    let level = output(&["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"]).await?;
+    let value: f64 = level.split_whitespace().nth(1)?.parse().ok()?;
+    Some((value, level.contains("[MUTED]")))
 }

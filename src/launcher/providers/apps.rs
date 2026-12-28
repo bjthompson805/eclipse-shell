@@ -9,6 +9,7 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use gtk4 as gtk;
 
+use crate::config::state_dir;
 use crate::launcher::results::{Entry, Icon};
 
 /// Launches lose half their weight every this many days.
@@ -16,7 +17,7 @@ const HALF_LIFE_DAYS: f64 = 7.0;
 pub const MAX_RESULTS: usize = 40;
 
 fn launches_file() -> std::path::PathBuf {
-    glib::user_state_dir().join("eclipse-shell").join("launches.json")
+    state_dir().join("launches.json")
 }
 
 /// App id -> (launch count, last launch as Unix seconds).

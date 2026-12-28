@@ -225,22 +225,7 @@ pub fn run(args: &[String]) -> glib::ExitCode {
         .first()
         .and_then(|a| Page::ALL.into_iter().find(|p| p.name().to_lowercase().split_whitespace().any(|w| w.starts_with(&a.to_lowercase()))))
         .unwrap_or(Page::Bar);
-    let app = gtk::Application::builder().application_id(APP_ID).build();
-    let shown: Rc<RefCell<Option<Rc<Hub>>>> = Rc::default();
-    app.connect_activate(move |app| {
-        if let Some(hub) = shown.borrow().as_ref() {
-            hub.window.present();
-            return;
-        }
-        let Some(display) = gdk::Display::default() else { return };
-        let provider = gtk::CssProvider::new();
-        provider.load_from_string(crate::TRANSPARENT_WINDOW);
-        gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-        theme::watch_palette();
-        theme::font_settings();
-        *shown.borrow_mut() = Some(Hub::new(app, start));
-    });
-    app.run_with_args::<&str>(&[])
+    app_window::run(APP_ID, move |app| Hub::new(app, start), |h| &h.window)
 }
 
 struct Hub {
@@ -278,15 +263,7 @@ impl Hub {
         let window = gtk::ApplicationWindow::builder().application(app).title("Hub").default_width(ww).default_height(wh).decorated(false).css_classes(["eclipse-shell"]).build();
         let px = |v: f64| (v * s).round() as i32;
 
-        let back = gtk::DrawingArea::new();
-        back.set_draw_func(|_, cr, _, _| {
-            theme::set_source(cr, theme::palette().base);
-            let _ = cr.paint();
-        });
-        theme::on_palette_change({
-            let back = back.downgrade();
-            move || back.upgrade().into_iter().for_each(|b| b.queue_draw())
-        });
+        let back = app_window::background();
 
         let settings = config::load();
         let content = gtk::Box::new(gtk::Orientation::Vertical, px(10.0));

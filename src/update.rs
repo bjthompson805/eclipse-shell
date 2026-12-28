@@ -17,6 +17,8 @@ use gtk::glib;
 use gtk4 as gtk;
 use serde_json::{json, Value};
 
+use crate::config::state_dir;
+
 #[derive(Clone)]
 pub struct Commit {
     pub subject: String,
@@ -29,10 +31,6 @@ pub struct Status {
     pub installed: String,
     /// What an update would apply.
     pub commits: Vec<Commit>,
-}
-
-fn state_dir() -> PathBuf {
-    glib::user_state_dir().join("eclipse-shell")
 }
 
 /// The checkout updates come from, as install.sh recorded it.

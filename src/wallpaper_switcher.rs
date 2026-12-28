@@ -23,11 +23,11 @@ use std::time::SystemTime;
 use gtk::prelude::*;
 use gtk::{cairo, gdk, gio, glib, pango};
 use gtk4 as gtk;
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use gtk4_layer_shell::{KeyboardMode, LayerShell};
 
 use crate::anim::{self, Easing, Tween, MORPH};
 use crate::theme::{self, Rgba, TextStyle, BRIGHT, CREAM, DIM, FAINT, HAIR, SCRIM};
-use crate::{config, hyprland, notch, popout, wallpaper};
+use crate::{config, hyprland, notch, overlay, popout, wallpaper};
 
 const NAMESPACE: &str = "eclipse-shell-wallpapers";
 const OPEN_MS: f64 = 240.0;
@@ -110,15 +110,7 @@ struct View {
 
 impl WallpaperSwitcher {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
-        let window = gtk::ApplicationWindow::builder().application(app).css_classes(["eclipse-shell"]).build();
-        window.init_layer_shell();
-        window.set_namespace(Some(NAMESPACE));
-        window.set_layer(Layer::Overlay);
-        window.set_keyboard_mode(KeyboardMode::Exclusive);
-        for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-            window.set_anchor(edge, true);
-        }
-        window.set_exclusive_zone(-1);
+        let window = overlay::window(app, NAMESPACE, KeyboardMode::Exclusive);
         hyprland::keep(|| hyprland::eval(&format!("hl.layer_rule({{ name = \"{NAMESPACE}-blur\", match = {{ namespace = \"{NAMESPACE}\" }}, blur = true, no_anim = true }})")));
 
         let scrim = gtk::DrawingArea::new();

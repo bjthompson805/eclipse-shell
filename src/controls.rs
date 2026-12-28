@@ -21,6 +21,7 @@ use gtk4 as gtk;
 
 use crate::calendar::Calendar;
 use crate::command::HELPER;
+use crate::config::state_dir;
 use crate::display_popout::{read_brightness, set_brightness, MIN_BRIGHTNESS};
 use crate::fader::{self, Fader};
 use crate::hint;
@@ -558,7 +559,7 @@ fn tile(s: f64, glyph: &str, name: &str, on: bool, pressed: impl Fn() + 'static)
 
 /// Present while the toggles are expanded.
 fn expanded_path() -> std::path::PathBuf {
-    glib::user_state_dir().join("eclipse-shell").join("toggles-expanded")
+    state_dir().join("toggles-expanded")
 }
 
 /// The full-width bar under the toggles that shows the rest, or hides them.
@@ -578,7 +579,8 @@ fn chevron(s: f64, expanded: bool, pressed: impl Fn() + 'static) -> gtk::Overlay
             }
         }
     });
-    let icon = theme::icon_glyph(if expanded { "expand_less" } else { "expand_more" }, 15.0 * s, ICON_DIM);
+    let glyph = if expanded { "expand_less" } else { "expand_more" };
+    let icon = theme::icon_glyph(glyph, 15.0 * s, ICON_DIM);
     icon.set_can_target(false);
     let bar = gtk::Overlay::new();
     bar.set_child(Some(&back));
@@ -586,16 +588,13 @@ fn chevron(s: f64, expanded: bool, pressed: impl Fn() + 'static) -> gtk::Overlay
     bar.set_cursor_from_name(Some("pointer"));
     bar.update_property(&[gtk::accessible::Property::Label(if expanded { "Fewer toggles" } else { "More toggles" })]);
     popout::on_hover(&bar, {
-        let (back, icon) = (back.downgrade(), icon.downgrade());
-        let glyph = if expanded { "expand_less" } else { "expand_more" };
+        let back = back.downgrade();
         move |inside| {
             hovered.set(inside);
             back.upgrade().into_iter().for_each(|b| b.queue_draw());
-            if let Some(icon) = icon.upgrade() {
-                icon.set_attributes(theme::icon_glyph(glyph, 15.0 * s, if inside { CREAM } else { ICON_DIM }).attributes().as_ref());
-            }
         }
     });
+    popout::light_glyph(&bar, &icon, glyph, 15.0 * s, ICON_DIM);
     popout::on_click(&bar, pressed);
     bar
 }
@@ -647,19 +646,16 @@ fn app_tile(s: f64, glyph: &str, name: &str, divider: bool, pressed: impl Fn() +
     tile.set_cursor_from_name(Some("pointer"));
     tile.update_property(&[gtk::accessible::Property::Label(name)]);
     popout::on_hover(&tile, {
-        let (square, icon, label) = (square.downgrade(), icon.downgrade(), label.downgrade());
-        let glyph = glyph.to_owned();
+        let (square, label) = (square.downgrade(), label.downgrade());
         move |inside| {
             hovered.set(inside);
             square.upgrade().into_iter().for_each(|q| q.queue_draw());
-            if let Some(icon) = icon.upgrade() {
-                icon.set_attributes(theme::icon_glyph(&glyph, 16.0 * s, if inside { CREAM } else { ICON_DIM }).attributes().as_ref());
-            }
             if let Some(label) = label.upgrade() {
                 TextStyle::new(9.5 * s, pango::Weight::Medium, if inside { CREAM } else { SUBTLE }).apply(&label);
             }
         }
     });
+    popout::light_glyph(&tile, &icon, glyph, 16.0 * s, ICON_DIM);
     popout::on_click(&tile, pressed);
     tile
 }
@@ -714,7 +710,7 @@ fn running(name: &str) -> bool {
 
 /// Where Always on is remembered across logins: present while it's on.
 fn awake_path() -> std::path::PathBuf {
-    glib::user_state_dir().join("eclipse-shell").join("always-on")
+    state_dir().join("always-on")
 }
 
 /// Always on stops hypridle outright; off starts it again.

@@ -26,6 +26,8 @@ use std::sync::mpsc;
 use gtk::{gio, glib};
 use gtk4 as gtk;
 
+use crate::command::output;
+use crate::config::state_dir;
 use crate::hyprland;
 use crate::theme::Rgba;
 
@@ -282,10 +284,6 @@ pub fn hue(data: &[u8]) -> Option<f64> {
         return None;
     }
     Some(y.atan2(x).to_degrees().rem_euclid(360.0))
-}
-
-fn state_dir() -> PathBuf {
-    glib::user_state_dir().join("eclipse-shell")
 }
 
 /// Shows `path` and themes the desktop from it.
@@ -623,8 +621,6 @@ pub async fn on_screen() -> Option<PathBuf> {
 
 /// The image on screen: a clip's poster while a live wallpaper plays.
 pub async fn current() -> Option<String> {
-    let process = gio::Subprocess::newv(&["awww", "query"].map(std::ffi::OsStr::new), gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE).ok()?;
-    let (stdout, _) = process.communicate_utf8_future(None).await.ok()?;
     // ": eDP-1: 1920x1200, scale: 1.5, currently displaying: image: /path"
-    stdout?.lines().find_map(|l| l.split("image: ").nth(1)).map(|p| p.trim().to_owned())
+    output(&["awww", "query"]).await?.lines().find_map(|l| l.split("image: ").nth(1)).map(|p| p.trim().to_owned())
 }

@@ -109,6 +109,11 @@ impl Default for Settings {
     }
 }
 
+/// Where the shell keeps what it remembers between runs.
+pub fn state_dir() -> PathBuf {
+    glib::user_state_dir().join("eclipse-shell")
+}
+
 pub fn path() -> PathBuf {
     glib::user_config_dir().join("eclipse-shell").join("settings.json")
 }
