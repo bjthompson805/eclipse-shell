@@ -1,6 +1,6 @@
 //! What the launcher finds for a query. A leading character picks the mode:
 //!
-//!   (none)  apps, then open windows, and an answer if it reads as maths
+//!   (none)  apps, after an answer if it reads as maths
 //!   /       actions (tabs while bare); "/file", "/folder", "/image" and
 //!           "/video" search files
 //!   =       calculator
@@ -17,7 +17,6 @@ pub mod files;
 pub mod packages;
 pub mod radio;
 pub mod web;
-pub mod windows;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -31,7 +30,6 @@ use super::results::Entry;
 
 pub struct Context {
     pub apps: Vec<gio::AppInfo>,
-    pub windows: Vec<windows::Window>,
     /// The chosen tab of a bare "/".
     pub tab: usize,
     /// Asks for the results again (more arrived).
@@ -70,10 +68,10 @@ pub fn route(query: &str, context: &Context) -> Routed {
             if calc::looks_like_math(query) {
                 entries.extend(calc::entry(query));
             }
+            let section = if entries.is_empty() { "APPS" } else { "RESULTS" };
             entries.extend(apps::search(&context.apps, query));
-            entries.extend(windows::search(&context.windows, query));
             // No web search row: under the apps it read as an ad. "?" has it.
-            Routed { section: "RESULTS", entries, tabs: None, empty: "No matches · start with ? to search the web" }
+            Routed { section, entries, tabs: None, empty: "No matches · start with ? to search the web" }
         }
     }
 }

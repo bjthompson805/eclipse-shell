@@ -1,7 +1,7 @@
 //! The result rows under the search row: a section header over up to eight
-//! visible rows of whatever the providers found (apps, windows, actions,
-//! answers...). The keyboard selection and the pointer hover are tracked
-//! separately, so moving the mouse never changes what Enter runs.
+//! visible rows of whatever the providers found (apps, actions, answers...).
+//! The keyboard selection and the pointer hover are tracked separately, so
+//! moving the mouse never changes what Enter runs.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -16,7 +16,7 @@ use crate::theme::{self, TextStyle, BRIGHT, CHIP_EDGE, CHIP_FILL, CREAM, DIM, FA
 pub const VISIBLE_ROWS: usize = 8;
 
 pub enum Icon {
-    /// An app's (or a window's) icon.
+    /// An app's icon.
     Gicon(gio::Icon),
     /// A Material Symbols glyph.
     Glyph(&'static str),
@@ -139,6 +139,11 @@ impl ResultList {
     /// The id of the app the selected row launches, if it does.
     pub fn selected_app(&self) -> Option<String> {
         self.entries.borrow().get(self.selected.get())?.app.clone()
+    }
+
+    /// The selected row's widget, a child of `widget`.
+    pub fn selected_row(&self) -> &gtk::Widget {
+        self.rows[self.selected.get() - self.offset.get()].widget.upcast_ref()
     }
 
     pub fn activate_selected(&self) {

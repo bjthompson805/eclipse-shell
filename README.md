@@ -17,7 +17,7 @@ Early work in progress.
 - **Launcher:** fuzzy app search; while the query is empty, a card with a
   greeting, clock, weather and a day/night horizon. Hyprland blurs the desktop
   behind it. Apps show how many you have launched, one that fails says so in a
-  notification, and Ctrl+K opens the selected app's logs.
+  notification, and Ctrl+K lists the selected app's logs under it.
 
 ## Requirements
 

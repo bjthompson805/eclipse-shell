@@ -10,8 +10,14 @@
 //! .log per launch, and the exit codes in ended/, apart from the logs so that
 //! an app writing to its log doesn't wake the shell. A launch that ends well
 //! leaves nothing behind.
+//!
+//! An app that's already running often opens the window itself, and what was
+//! launched ends at once (a second Chromium). Such a launch counts for as
+//! long as its window is open; the first one, for as long as it has a window
+//! that isn't another launch's, or has none at all.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -34,6 +40,10 @@ const TRIM_EVERY: Duration = Duration::from_secs(60);
 const STARTING: i64 = 15;
 /// How long a launch has to show up among the processes, in seconds.
 const SETTLING: i64 = 10;
+/// How often, and how many times, to look for the window of a launch that
+/// left it to an app already running.
+const LOOK_EVERY: Duration = Duration::from_millis(250);
+const LOOKS: usize = 20;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Launch {
@@ -45,12 +55,90 @@ struct Launch {
     started: i64,
     /// None while it runs.
     code: Option<i32>,
+    /// The window an app already running opened for it.
+    #[serde(default)]
+    window: Option<Window>,
     /// What its files are called.
     #[serde(skip)]
     stem: String,
+    /// The windows there were before it; None if an earlier shell started it.
+    #[serde(skip)]
+    before: Option<Vec<Window>>,
+    /// Its process has ended, well.
+    #[serde(skip)]
+    handed_over: bool,
+    /// All its windows are other launches'.
+    #[serde(skip)]
+    spent: bool,
+}
+
+/// An open window: Hyprland's address, which can be reused, and whose it is.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Window {
+    address: String,
+    pid: i64,
+    class: String,
+}
+
+/// The windows open now; None if Hyprland doesn't say.
+fn windows() -> Option<Vec<Window>> {
+    let clients: Vec<serde_json::Value> = serde_json::from_str(&crate::hyprland::request("j/clients").ok()?).ok()?;
+    let window = |c: &serde_json::Value| Some(Window { address: c["address"].as_str()?.to_owned(), pid: c["pid"].as_i64()?, class: c["initialClass"].as_str()?.to_owned() });
+    Some(clients.iter().filter(|c| c["mapped"].as_bool() != Some(false)).filter_map(window).collect())
+}
+
+/// Whether windows of `class` are the app `id`'s, going by its names.
+fn names_app(id: &str, class: &str) -> bool {
+    let stem = id.trim_end_matches(".desktop");
+    let wm_class = gio_unix::DesktopAppInfo::new(id).and_then(|a| a.startup_wm_class());
+    let names = [Some(stem), stem.rsplit('.').next(), wm_class.as_deref()];
+    !class.is_empty() && names.into_iter().flatten().any(|name| name.eq_ignore_ascii_case(class))
+}
+
+/// Every process there is, for [`owners`] and to see what's still running.
+async fn processes() -> Option<String> {
+    // BSD's ps takes all that follows a = as the header, commas too.
+    crate::command::output(&["ps", "-axww", "-o", "pid=", "-o", "ppid=", "-o", "args="]).await.filter(|t| !t.trim().is_empty())
+}
+
+/// Which of the launches `stems` each process came from: the sh wrapped
+/// around a launch names its files, and the app's processes are below it.
+fn owners(processes: &str, stems: &[String]) -> HashMap<i64, String> {
+    let mut parents = HashMap::new();
+    let mut owners = HashMap::new();
+    for line in processes.lines() {
+        let mut words = line.split_whitespace();
+        let mut number = || words.next()?.parse::<i64>().ok();
+        let (Some(pid), Some(parent)) = (number(), number()) else { continue };
+        parents.insert(pid, parent);
+        if let Some(stem) = stems.iter().find(|s| line.contains(s.as_str())) {
+            owners.insert(pid, stem.clone());
+        }
+    }
+    let above = |mut pid: i64| {
+        // Bounded, should the listing have caught a pid being reused.
+        for _ in 0..64 {
+            if let Some(stem) = owners.get(&pid) {
+                return Some(stem.clone());
+            }
+            pid = *parents.get(&pid)?;
+        }
+        None
+    };
+    parents.keys().filter_map(|&pid| Some((pid, above(pid)?))).collect()
 }
 
 impl Launch {
+    /// Running, as far as anyone can see.
+    fn counts(&self) -> bool {
+        self.code.is_none() && !self.spent
+    }
+
+    /// Whether its own process should be there.
+    fn has_process(&self) -> bool {
+        self.code.is_none() && self.window.is_none() && !self.handed_over
+    }
+
     fn log(&self) -> PathBuf {
         dir().join(format!("{}.log", self.stem))
     }
@@ -74,8 +162,6 @@ pub struct Log {
     pub path: PathBuf,
     /// When it started and how it's doing: "2:14 PM · running".
     pub title: String,
-    /// The last thing it said.
-    pub last: String,
 }
 
 thread_local! {
@@ -145,7 +231,7 @@ pub fn watch() {
 
 /// How many launches of the app `id` are running.
 pub fn count(id: &str) -> usize {
-    LAUNCHES.with(|l| l.borrow().iter().filter(|l| l.id == id && l.code.is_none()).count())
+    LAUNCHES.with(|l| l.borrow().iter().filter(|l| l.id == id && l.counts()).count())
 }
 
 /// The logs of the app `id`: what's running and what failed, newest first.
@@ -155,7 +241,7 @@ pub fn logs(id: &str) -> Vec<Log> {
         .into_iter()
         .map(|l| {
             let state = l.code.map_or_else(|| "running".to_owned(), |code| format!("failed ({})", describe(code)));
-            Log { path: l.log(), title: format!("{} · {state}", time(l.started)), last: last_line(&l.log()).unwrap_or_else(|| "Nothing logged".into()) }
+            Log { path: l.log(), title: format!("{} · {state}", time(l.started)) }
         })
         .collect()
 }
@@ -184,7 +270,18 @@ pub fn view(log: &Path) {
 /// Has `run` start the shell command `cmd`, wrapped so it's tracked as a
 /// launch of the app `id`.
 pub fn start(id: &str, name: &str, icon: &str, cmd: &str, run: impl FnOnce(&str) -> Result<(), String>) -> Result<(), String> {
-    let launch = Launch { id: id.to_owned(), name: name.to_owned(), icon: icon.to_owned(), started: now(), code: None, stem: format!("{}-{}", glib::real_time(), slug(id)) };
+    let launch = Launch {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        icon: icon.to_owned(),
+        started: now(),
+        code: None,
+        window: None,
+        stem: format!("{}-{}", glib::real_time(), slug(id)),
+        before: windows(),
+        handed_over: false,
+        spent: false,
+    };
     if let Err(err) = std::fs::create_dir_all(ended_dir()).and_then(|()| launch.save()) {
         // Better started and not tracked than not started.
         eprintln!("eclipse-shell: can't track {name}: {err}");
@@ -248,6 +345,12 @@ fn finish(stem: &str, code: i32, notify: bool) -> bool {
     let taken = LAUNCHES.with(|l| {
         let mut l = l.borrow_mut();
         let at = l.iter().position(|l| l.stem == stem)?;
+        // So soon, it may have left its window to an app already running.
+        if code == 0 && l[at].before.is_some() && now() - l[at].started <= SETTLING {
+            l[at].handed_over = true;
+            find_window(stem.to_owned());
+            return None;
+        }
         Some(l.remove(at))
     });
     let Some(mut launch) = taken else { return false };
@@ -308,32 +411,105 @@ fn headline(name: &str, code: i32, seconds: i64) -> String {
     }
 }
 
-/// Drops launches whose sh is gone without leaving an exit code, as when it
-/// was killed outright.
+/// Looks for the window an app already running opens for the launch `stem`,
+/// whose own process has ended, and drops the launch if there's none.
+fn find_window(stem: String) {
+    glib::spawn_future_local(async move {
+        for _ in 0..LOOKS {
+            if let Some(window) = new_window(&stem).await {
+                LAUNCHES.with(|l| {
+                    if let Some(l) = l.borrow_mut().iter_mut().find(|l| l.stem == stem) {
+                        l.window = Some(window);
+                        let _ = l.save();
+                    }
+                });
+                return changed();
+            }
+            glib::timeout_future(LOOK_EVERY).await;
+        }
+        drop_launches(&[stem]);
+        changed();
+    });
+}
+
+/// A window opened since the launch `stem` that is its app's, and no other
+/// launch's: by its class, or by coming from another launch of the app.
+async fn new_window(stem: &str) -> Option<Window> {
+    let open = windows()?;
+    let (id, fresh, siblings) = LAUNCHES.with(|l| {
+        let l = l.borrow();
+        let launch = l.iter().find(|l| l.stem == stem)?;
+        let before = launch.before.as_ref()?;
+        let fresh: Vec<Window> = open.into_iter().filter(|w| !before.contains(w) && !l.iter().any(|l| l.window.as_ref() == Some(w))).collect();
+        let siblings: Vec<String> = l.iter().filter(|l| l.id == launch.id && l.has_process()).map(|l| l.stem.clone()).collect();
+        Some((launch.id.clone(), fresh, siblings))
+    })?;
+    if let Some(window) = fresh.iter().find(|w| names_app(&id, &w.class)) {
+        return Some(window.clone());
+    }
+    if fresh.is_empty() || siblings.is_empty() {
+        return None;
+    }
+    let owners = owners(&processes().await?, &siblings);
+    let found = fresh.into_iter().find(|w| owners.contains_key(&w.pid))?;
+    // Another launch may have taken it meanwhile.
+    LAUNCHES.with(|l| !l.borrow().iter().any(|l| l.window.as_ref() == Some(&found))).then_some(found)
+}
+
+fn drop_launches(stems: &[String]) {
+    LAUNCHES.with(|l| {
+        l.borrow_mut().retain(|l| {
+            let keep = !stems.contains(&l.stem);
+            if !keep {
+                l.delete();
+            }
+            keep
+        });
+    });
+}
+
+/// Brings the counts up to date with what's running and which windows are
+/// open. Drops launches whose window has closed, or whose sh is gone without
+/// leaving an exit code, as when it was killed outright.
 pub fn check() {
-    let waiting = || -> Vec<String> { LAUNCHES.with(|l| l.borrow().iter().filter(|l| l.code.is_none() && now() - l.started > SETTLING).map(|l| l.stem.clone()).collect()) };
-    let before = waiting();
+    let running = || -> Vec<Launch> { LAUNCHES.with(|l| l.borrow().iter().filter(|l| l.code.is_none()).cloned().collect()) };
+    let before: Vec<String> = running().into_iter().map(|l| l.stem).collect();
     if before.is_empty() {
         return;
     }
     glib::spawn_future_local(async move {
-        // The sh's command names its files.
-        let Some(running) = crate::command::output(&["ps", "-axww", "-o", "args="]).await.filter(|t| !t.trim().is_empty()) else { return };
+        let Some(processes) = processes().await else { return };
         collect(true);
-        let gone: Vec<String> = waiting().into_iter().filter(|stem| before.contains(stem) && !running.contains(stem.as_str())).collect();
-        if gone.is_empty() {
-            return;
-        }
+        let open = windows();
+        // Only what was there before the listing was made.
+        let running: Vec<Launch> = running().into_iter().filter(|l| before.contains(&l.stem)).collect();
+        let closed = |w: &Window| open.as_ref().is_some_and(|open| !open.contains(w));
+        let gone: Vec<String> = running
+            .iter()
+            .filter(|l| match &l.window {
+                Some(window) => closed(window),
+                None => l.has_process() && now() - l.started > SETTLING && !processes.contains(l.stem.as_str()),
+            })
+            .map(|l| l.stem.clone())
+            .collect();
+        drop_launches(&gone);
+
+        let with_process: Vec<String> = running.iter().filter(|l| l.has_process()).map(|l| l.stem.clone()).collect();
+        let owners = owners(&processes, &with_process);
+        let mut any = !gone.is_empty();
         LAUNCHES.with(|l| {
-            l.borrow_mut().retain(|l| {
-                let keep = !gone.contains(&l.stem);
-                if !keep {
-                    l.delete();
-                }
-                keep
-            });
+            let mut l = l.borrow_mut();
+            let taken: Vec<Window> = l.iter().filter_map(|l| l.window.clone()).collect();
+            for launch in l.iter_mut().filter(|l| with_process.contains(&l.stem)) {
+                let own: Vec<&Window> = open.iter().flatten().filter(|w| owners.get(&w.pid) == Some(&launch.stem)).collect();
+                let spent = !own.is_empty() && own.iter().all(|w| taken.contains(w));
+                any |= launch.spent != spent;
+                launch.spent = spent;
+            }
         });
-        changed();
+        if any {
+            changed();
+        }
     });
 }
 
@@ -415,6 +591,16 @@ mod tests {
         // Not even valid sh.
         assert_ne!(run("syntax", "echo 'unfinished").0, 0);
         assert_eq!(run("crash", "ulimit -c 0; kill -SEGV $$").0, 128 + libc::SIGSEGV);
+    }
+
+    #[test]
+    fn processes_belong_to_the_launch_above_them() {
+        let listing = "    1     0 /sbin/init\n  10     1 /bin/sh -c trap; app >>/x/111-app.log\n  11    10 app\n  12    11 app --type=renderer\n  20     1 /bin/sh -c trap; app >>/x/222-app.log\n  21    20 app\n  30     1 app\n";
+        let owners = owners(listing, &["111-app".to_owned(), "222-app".to_owned()]);
+        assert_eq!(owners.get(&12).map(String::as_str), Some("111-app"));
+        assert_eq!(owners.get(&21).map(String::as_str), Some("222-app"));
+        assert_eq!(owners.get(&30), None);
+        assert_eq!(owners.get(&1), None);
     }
 
     #[test]
