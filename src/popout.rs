@@ -7,6 +7,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
@@ -23,6 +24,8 @@ const CLOSE_MS: f64 = 420.0;
 /// so it reads as a quick reveal that eases into place.
 const SPATIAL: Easing = Easing::Bezier(0.38, 1.21, 0.22, 1.0);
 const LINEAR: Easing = Easing::Bezier(0.0, 0.0, 1.0, 1.0);
+/// How far a card's content keeps from its sides.
+const INSET: f64 = 16.0;
 /// Radius of the concave corners where the card flares into the bar.
 fn flare() -> f64 {
     config::get().frame_radius
@@ -50,6 +53,8 @@ pub struct Popout {
     hints: gtk::Fixed,
     openness: Rc<RefCell<Tween>>,
     open: Cell<bool>,
+    /// Which [`Popout::while_open`] timer is current; an older one stops.
+    timer: Cell<u32>,
     monitor: RefCell<Option<gdk::Monitor>>,
     /// The card's resting distance from the top of the screen.
     top: Cell<f64>,
@@ -89,7 +94,7 @@ impl Popout {
         layers.add_overlay(&hints);
         window.set_child(Some(&layers));
 
-        let popout = Rc::new(Self { window, card, seam, curtain, hints, openness: Tween::closed(OPEN_MS, LINEAR), open: Cell::new(false), monitor: RefCell::default(), top: Cell::new(0.0), pane: None });
+        let popout = Rc::new(Self { window, card, seam, curtain, hints, openness: Tween::closed(OPEN_MS, LINEAR), open: Cell::new(false), timer: Cell::new(0), monitor: RefCell::default(), top: Cell::new(0.0), pane: None });
 
         let click = gtk::GestureClick::new();
         click.connect_released({
@@ -127,6 +132,7 @@ impl Popout {
             hints: hints.clone(),
             openness: Tween::closed(OPEN_MS, LINEAR),
             open: Cell::new(false),
+            timer: Cell::new(0),
             monitor: RefCell::default(),
             top: Cell::new(0.0),
             pane: Some((holder.clone(), Cell::new(scale))),
@@ -146,6 +152,23 @@ impl Popout {
 
     pub fn is_open(&self) -> bool {
         self.open.get()
+    }
+
+    /// Hands `owner` to `f` every `tick`, with a count from 1, until the
+    /// popout closes. Call it on each open: it replaces the last one's timer.
+    pub fn while_open<T: 'static>(self: &Rc<Self>, owner: &Rc<T>, tick: Duration, f: impl Fn(Rc<T>, u32) + 'static) {
+        let timer = self.timer.get() + 1;
+        self.timer.set(timer);
+        let (popout, owner) = (Rc::downgrade(self), Rc::downgrade(owner));
+        let ticks = Cell::new(0);
+        glib::timeout_add_local(tick, move || match (popout.upgrade(), owner.upgrade()) {
+            (Some(p), Some(o)) if p.open.get() && p.timer.get() == timer => {
+                ticks.set(ticks.get() + 1);
+                f(o, ticks.get());
+                glib::ControlFlow::Continue
+            }
+            _ => glib::ControlFlow::Break,
+        });
     }
 
     /// The connector of the monitor the popout opens on next, e.g. "eDP-1".
@@ -397,6 +420,85 @@ pub fn tinted_card(content: &impl IsA<gtk::Widget>, tint: Rc<Cell<Option<theme::
     card.add_overlay(content);
     card.set_measure_overlay(content, true);
     card
+}
+
+/// The column a card's content stacks in, inset from the card's edges.
+pub fn inset_column(s: f64, spacing: f64) -> gtk::Box {
+    let px = |v: f64| (v * s).round() as i32;
+    gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(px(spacing))
+        .margin_top(px(13.0))
+        .margin_bottom(px(14.0))
+        .margin_start(px(INSET))
+        .margin_end(px(INSET))
+        .build()
+}
+
+/// [`inset_column`] for a card `width` wide.
+pub fn column(s: f64, width: f64, spacing: f64) -> gtk::Box {
+    let px = |v: f64| (v * s).round() as i32;
+    let column = inset_column(s, spacing);
+    column.set_width_request(px(width) - 2 * px(INSET));
+    column
+}
+
+/// A card's name, in small spaced-out caps.
+pub fn title(s: f64, text: &str) -> gtk::Label {
+    TextStyle::new(10.0 * s, gtk::pango::Weight::Semibold, theme::SUBTLE).tracking(1.6 * s).label(&text.to_uppercase())
+}
+
+/// A card's top row: its glyph and [`title`]. What's appended sits at the right.
+pub fn header(s: f64, glyph: &str, text: &str) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, (8.0 * s).round() as i32);
+    row.append(&theme::filled_icon_glyph(glyph, 16.0 * s, theme::palette().accent));
+    let title = title(s, text);
+    title.set_hexpand(true);
+    title.set_xalign(0.0);
+    row.append(&title);
+    row
+}
+
+/// A faint line saying why there's nothing (more) to show.
+pub fn note(s: f64, text: &str) -> gtk::Label {
+    wrapped(TextStyle::new(10.5 * s, gtk::pango::Weight::Normal, theme::FAINT).label(text))
+}
+
+/// Why something the user asked for didn't work.
+pub fn failure(s: f64, text: &str) -> gtk::Label {
+    wrapped(TextStyle::new(9.5 * s, gtk::pango::Weight::Medium, theme::palette().accent_lit).label(text))
+}
+
+fn wrapped(label: gtk::Label) -> gtk::Label {
+    label.set_xalign(0.0);
+    label.set_wrap(true);
+    label
+}
+
+/// A row of a list: `content` over a rounded fill that shows while the row is
+/// hovered, or all the time, in the accent, if it's `lit`.
+pub fn row(s: f64, content: &impl IsA<gtk::Widget>, lit: bool) -> gtk::Overlay {
+    let hovered = Rc::new(Cell::new(false));
+    let background = gtk::DrawingArea::new();
+    background.set_draw_func({
+        let hovered = hovered.clone();
+        move |_, cr, w, h| {
+            let palette = theme::palette();
+            let fill = if lit { palette.accent.alpha(0.14) } else if hovered.get() { palette.raised } else { return };
+            theme::rounded_rect(cr, 0.0, 0.0, f64::from(w), f64::from(h), 8.0 * s);
+            theme::set_source(cr, fill);
+            let _ = cr.fill();
+        }
+    });
+    let row = gtk::Overlay::new();
+    row.set_child(Some(&background));
+    row.add_overlay(content);
+    row.set_measure_overlay(content, true);
+    on_hover(&row, move |inside| {
+        hovered.set(inside);
+        background.queue_draw();
+    });
+    row
 }
 
 /// A small spaced-out caps label heading a section of a card.

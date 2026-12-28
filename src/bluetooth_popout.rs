@@ -17,7 +17,7 @@ use gtk4 as gtk;
 
 use crate::bluetooth::{self, Device, Status};
 use crate::hint;
-use crate::popout::{self, on_click, on_hover, Anchor, Popout};
+use crate::popout::{self, failure, note, on_click, on_hover, Anchor, Popout};
 use crate::theme::{self, TextStyle, CREAM, FAINT, FLAME, ICON_DIM, SUBTLE};
 
 const NAMESPACE: &str = "eclipse-shell-bluetooth";
@@ -28,8 +28,6 @@ const WIDTH: f64 = 300.0;
 
 pub struct BluetoothPopout {
     popout: Rc<Popout>,
-    /// Bumped on every open, so a stale ticker from an earlier open stops.
-    generation: Cell<u32>,
     status: RefCell<Rc<Status>>,
     shape: RefCell<String>,
     scanning: Cell<bool>,
@@ -43,7 +41,6 @@ impl BluetoothPopout {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
         let bt = Rc::new(Self {
             popout: Popout::new(app, NAMESPACE),
-            generation: Cell::new(0),
             status: RefCell::default(),
             shape: RefCell::default(),
             scanning: Cell::new(false),
@@ -71,20 +68,10 @@ impl BluetoothPopout {
         self.popout.show(Anchor::Under(x));
         let bt = self.clone();
         glib::spawn_future_local(async move { bt.refresh().await });
-
-        let generation = self.generation.get() + 1;
-        self.generation.set(generation);
-        let ticks = Cell::new(0);
-        let bt = Rc::downgrade(self);
-        glib::timeout_add_local(TICK, move || match bt.upgrade() {
-            Some(b) if b.popout.is_open() && b.generation.get() == generation => {
-                ticks.set(ticks.get() + 1);
-                if b.scanning.get() || ticks.get() % IDLE_TICKS == 0 {
-                    glib::spawn_future_local(async move { b.refresh().await });
-                }
-                glib::ControlFlow::Continue
+        self.popout.while_open(self, TICK, |bt, ticks| {
+            if bt.scanning.get() || ticks % IDLE_TICKS == 0 {
+                glib::spawn_future_local(async move { bt.refresh().await });
             }
-            _ => glib::ControlFlow::Break,
         });
     }
 
@@ -173,22 +160,10 @@ impl BluetoothPopout {
 
     fn body(self: &Rc<Self>, s: f64, status: &Status) -> gtk::Box {
         let px = |v: f64| (v * s).round() as i32;
-        let column = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(px(11.0))
-            .width_request(px(WIDTH) - 2 * px(16.0))
-            .margin_top(px(13.0))
-            .margin_bottom(px(14.0))
-            .margin_start(px(16.0))
-            .margin_end(px(16.0))
-            .build();
+        let column = popout::column(s, WIDTH, 11.0);
 
-        let head = gtk::Box::builder().spacing(px(8.0)).height_request(px(24.0)).build();
-        head.append(&theme::filled_icon_glyph("bluetooth", 16.0 * s, theme::palette().accent));
-        let title = TextStyle::new(10.0 * s, pango::Weight::Semibold, SUBTLE).tracking(1.6 * s).label("BLUETOOTH");
-        title.set_hexpand(true);
-        title.set_xalign(0.0);
-        head.append(&title);
+        let head = popout::header(s, "bluetooth", "Bluetooth");
+        head.set_height_request(px(24.0));
         if status.enabled {
             head.append(&self.scan_button(s));
         }
@@ -260,18 +235,6 @@ impl BluetoothPopout {
     fn device_row(self: &Rc<Self>, s: f64, device: &Device, can_change: bool) -> gtk::Overlay {
         let px = |v: f64| (v * s).round() as i32;
         let palette = theme::palette();
-        let hovered = Rc::new(Cell::new(false));
-        let background = gtk::DrawingArea::new();
-        background.set_draw_func({
-            let hovered = hovered.clone();
-            move |_, cr, w, h| {
-                if hovered.get() {
-                    theme::rounded_rect(cr, 0.0, 0.0, f64::from(w), f64::from(h), 8.0 * s);
-                    theme::set_source(cr, theme::palette().raised);
-                    let _ = cr.fill();
-                }
-            }
-        });
 
         let content = gtk::Box::builder().spacing(px(10.0)).height_request(px(38.0)).margin_start(px(6.0)).margin_end(px(8.0)).build();
         content.append(&tile(s, device.glyph, if device.connected { palette.accent_lit } else { ICON_DIM }));
@@ -333,17 +296,10 @@ impl BluetoothPopout {
             forget = Some(button);
         }
 
-        let row = gtk::Overlay::new();
-        row.set_child(Some(&background));
-        row.add_overlay(&content);
-        row.set_measure_overlay(&content, true);
-        on_hover(&row, move |inside| {
-            hovered.set(inside);
-            background.queue_draw();
-            if let Some(f) = &forget {
-                f.set_opacity(if inside { 1.0 } else { 0.0 });
-            }
-        });
+        let row = popout::row(s, &content, false);
+        if let Some(forget) = forget {
+            on_hover(&row, move |inside| forget.set_opacity(if inside { 1.0 } else { 0.0 }));
+        }
         if can_change {
             let (bt, device) = (Rc::downgrade(self), device.clone());
             on_click(&row, move || bt.upgrade().into_iter().for_each(|b| b.pick(&device)));
@@ -392,18 +348,4 @@ fn chip(s: f64, text: &str) -> gtk::Overlay {
     chip.add_overlay(&label);
     chip.set_measure_overlay(&label, true);
     chip
-}
-
-fn note(s: f64, text: &str) -> gtk::Label {
-    let label = TextStyle::new(10.5 * s, pango::Weight::Normal, FAINT).label(text);
-    label.set_xalign(0.0);
-    label.set_wrap(true);
-    label
-}
-
-fn failure(s: f64, text: &str) -> gtk::Label {
-    let label = TextStyle::new(9.5 * s, pango::Weight::Medium, theme::palette().accent_lit).label(text);
-    label.set_xalign(0.0);
-    label.set_wrap(true);
-    label
 }

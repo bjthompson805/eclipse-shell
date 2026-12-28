@@ -18,6 +18,7 @@ use gtk::{gdk, gio, glib, pango};
 use gtk4 as gtk;
 
 use crate::audio::{self, Graph, Kind, Node};
+use crate::command;
 use crate::fader::Fader;
 use crate::icons;
 use crate::popout::{self, on_click, on_hover, Anchor, Popout};
@@ -30,8 +31,6 @@ const WIDTH: f64 = 340.0;
 
 pub struct MixerPopout {
     popout: Rc<Popout>,
-    /// Bumped on every open, so a stale ticker from an earlier open stops.
-    generation: Cell<u32>,
     /// The device picker that's open, if any.
     picking: Cell<Option<Kind>>,
     graph: RefCell<Rc<Graph>>,
@@ -45,7 +44,6 @@ impl MixerPopout {
         glib::spawn_future_local(audio::read());
         Rc::new(Self {
             popout: Popout::new(app, NAMESPACE),
-            generation: Cell::new(0),
             picking: Cell::new(None),
             graph: RefCell::default(),
             shape: RefCell::default(),
@@ -69,16 +67,8 @@ impl MixerPopout {
         self.popout.show(Anchor::Under(x));
         let mixer = self.clone();
         glib::spawn_future_local(async move { mixer.refresh().await });
-
-        let generation = self.generation.get() + 1;
-        self.generation.set(generation);
-        let mixer = Rc::downgrade(self);
-        glib::timeout_add_local(TICK, move || match mixer.upgrade() {
-            Some(m) if m.popout.is_open() && m.generation.get() == generation => {
-                glib::spawn_future_local(async move { m.refresh().await });
-                glib::ControlFlow::Continue
-            }
-            _ => glib::ControlFlow::Break,
+        self.popout.while_open(self, TICK, |mixer, _| {
+            glib::spawn_future_local(async move { mixer.refresh().await });
         });
     }
 
@@ -112,7 +102,7 @@ impl MixerPopout {
             let mut argv = vec!["wpctl".to_owned()];
             argv.extend(args);
             let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-            let _ = audio::output(&argv).await;
+            let _ = command::output(&argv).await;
             if mixer.popout.is_open() {
                 mixer.refresh().await;
             }
@@ -121,20 +111,8 @@ impl MixerPopout {
 
     fn body(self: &Rc<Self>, s: f64, g: &Graph) -> gtk::Box {
         let px = |v: f64| (v * s).round() as i32;
-        let column = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(px(11.0))
-            .width_request(px(WIDTH) - 2 * px(16.0))
-            .margin_top(px(13.0))
-            .margin_bottom(px(14.0))
-            .margin_start(px(16.0))
-            .margin_end(px(16.0))
-            .build();
-
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, px(8.0));
-        header.append(&theme::filled_icon_glyph("volume_up", 16.0 * s, theme::palette().accent));
-        header.append(&TextStyle::new(10.0 * s, pango::Weight::Semibold, SUBTLE).tracking(1.6 * s).label("MIXER"));
-        column.append(&header);
+        let column = popout::column(s, WIDTH, 11.0);
+        column.append(&popout::header(s, "volume_up", "Mixer"));
 
         column.append(&self.device_section(s, g, Kind::Output));
         column.append(&popout::divider());
@@ -254,19 +232,6 @@ impl MixerPopout {
 /// A device in the picker: its glyph and name, with a dot on the current one.
 fn pick_row(s: f64, node: &Node, current: bool, pressed: impl Fn() + 'static) -> gtk::Overlay {
     let px = |v: f64| (v * s).round() as i32;
-    let hovered = Rc::new(Cell::new(false));
-    let background = gtk::DrawingArea::new();
-    background.set_draw_func({
-        let hovered = hovered.clone();
-        move |_, cr, w, h| {
-            if hovered.get() {
-                theme::rounded_rect(cr, 0.0, 0.0, f64::from(w), f64::from(h), 8.0 * s);
-                theme::set_source(cr, theme::palette().raised);
-                let _ = cr.fill();
-            }
-        }
-    });
-
     let accent = theme::palette().accent_lit;
     let content = gtk::Box::builder().spacing(px(9.0)).height_request(px(26.0)).margin_start(px(9.0)).margin_end(px(11.0)).build();
     content.append(&theme::icon_glyph(node.glyph, 14.0 * s, if current { accent } else { ICON_DIM }));
@@ -285,14 +250,7 @@ fn pick_row(s: f64, node: &Node, current: bool, pressed: impl Fn() + 'static) ->
         content.append(&dot);
     }
 
-    let row = gtk::Overlay::new();
-    row.set_child(Some(&background));
-    row.add_overlay(&content);
-    row.set_measure_overlay(&content, true);
-    on_hover(&row, move |inside| {
-        hovered.set(inside);
-        background.queue_draw();
-    });
+    let row = popout::row(s, &content, false);
     on_click(&row, pressed);
     row
 }

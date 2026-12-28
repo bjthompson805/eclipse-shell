@@ -62,8 +62,6 @@ struct Seek {
 
 pub struct MediaPopout {
     popout: Rc<Popout>,
-    /// Bumped on every open, so a stale ticker from an earlier open stops.
-    generation: Cell<u32>,
     /// The player picked with a chip; otherwise the one the bar shows.
     chosen: RefCell<Option<String>>,
     shape: RefCell<String>,
@@ -93,7 +91,6 @@ impl MediaPopout {
     pub fn with_popout(host: Rc<Popout>) -> Rc<Self> {
         let popout = Rc::new(Self {
             popout: host,
-            generation: Cell::new(0),
             chosen: RefCell::default(),
             shape: RefCell::default(),
             clock: Cell::new(Clock { at: Duration::ZERO, since: Instant::now(), running: false }),
@@ -135,22 +132,12 @@ impl MediaPopout {
         self.popout.show(Anchor::Under(x));
         let popout = self.clone();
         glib::spawn_future_local(async move { popout.sync().await });
-
-        let generation = self.generation.get() + 1;
-        self.generation.set(generation);
-        let ticks = Cell::new(0);
-        let popout = Rc::downgrade(self);
-        glib::timeout_add_local(TICK, move || match popout.upgrade() {
-            Some(p) if p.popout.is_open() && p.generation.get() == generation => {
-                ticks.set(ticks.get() + 1);
-                if ticks.get() % SYNC_TICKS == 0 {
-                    glib::spawn_future_local(async move { p.sync().await });
-                } else {
-                    p.show_position();
-                }
-                glib::ControlFlow::Continue
+        self.popout.while_open(self, TICK, |p, ticks| {
+            if ticks % SYNC_TICKS == 0 {
+                glib::spawn_future_local(async move { p.sync().await });
+            } else {
+                p.show_position();
             }
-            _ => glib::ControlFlow::Break,
         });
     }
 
@@ -251,15 +238,8 @@ impl MediaPopout {
 
     fn body(self: &Rc<Self>, s: f64, player: Option<&Player>) -> gtk::Box {
         let px = |v: f64| (v * s).round() as i32;
-        let column = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(px(12.0))
-            .width_request(px(WIDTH) - 2 * px(16.0))
-            .margin_top(px(14.0))
-            .margin_bottom(px(14.0))
-            .margin_start(px(16.0))
-            .margin_end(px(16.0))
-            .build();
+        let column = popout::column(s, WIDTH, 12.0);
+        column.set_margin_top(px(14.0));
         let Some(player) = player else {
             let none = TextStyle::new(11.0 * s, pango::Weight::Medium, FAINT).label("Nothing playing");
             none.set_xalign(0.0);

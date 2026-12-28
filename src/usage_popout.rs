@@ -3,7 +3,6 @@
 //! tokens by day and by model. Rebuilt whenever the numbers change, and
 //! every few seconds while open so "ago" times stay current.
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -21,13 +20,11 @@ const TICK: Duration = Duration::from_secs(5);
 
 pub struct UsagePopout {
     popout: Rc<Popout>,
-    /// Bumped on every open, so a stale ticker from an earlier open stops.
-    generation: Cell<u32>,
 }
 
 impl UsagePopout {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
-        let usage = Rc::new(Self { popout: Popout::new(app, NAMESPACE), generation: Cell::new(0) });
+        let usage = Rc::new(Self { popout: Popout::new(app, NAMESPACE) });
         agent_usage::on_change({
             let usage = Rc::downgrade(&usage);
             move || usage.upgrade().into_iter().filter(|u| u.popout.is_open()).for_each(|u| u.rebuild())
@@ -46,17 +43,7 @@ impl UsagePopout {
         }
         self.rebuild();
         self.popout.show(Anchor::Under(x));
-
-        let generation = self.generation.get() + 1;
-        self.generation.set(generation);
-        let usage = Rc::downgrade(self);
-        glib::timeout_add_local(TICK, move || match usage.upgrade() {
-            Some(u) if u.popout.is_open() && u.generation.get() == generation => {
-                u.rebuild();
-                glib::ControlFlow::Continue
-            }
-            _ => glib::ControlFlow::Break,
-        });
+        self.popout.while_open(self, TICK, |usage, _| usage.rebuild());
     }
 
     fn rebuild(&self) {
@@ -67,15 +54,7 @@ impl UsagePopout {
 
 fn body(s: f64, usage: &Usage) -> gtk::Box {
     let px = |v: f64| (v * s).round() as i32;
-    let column = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(px(14.0))
-        .width_request(px(260.0) - 2 * px(16.0))
-        .margin_top(px(13.0))
-        .margin_bottom(px(14.0))
-        .margin_start(px(16.0))
-        .margin_end(px(16.0))
-        .build();
+    let column = popout::column(s, 260.0, 14.0);
     let now = glib::real_time() / 1_000_000;
 
     let provider = agent_usage::provider();
@@ -89,7 +68,7 @@ fn body(s: f64, usage: &Usage) -> gtk::Box {
     // Header: sparkle, provider, plan, and a refresh button.
     let header = gtk::Box::new(gtk::Orientation::Horizontal, px(8.0));
     header.append(&theme::filled_icon_glyph("auto_awesome", 16.0 * s, theme::palette().accent));
-    header.append(&TextStyle::new(10.0 * s, pango::Weight::Semibold, SUBTLE).tracking(1.6 * s).label(&provider.name().to_uppercase()));
+    header.append(&popout::title(s, provider.name()));
     let plan = TextStyle::new(10.0 * s, pango::Weight::Medium, DIM).label(&usage.plan);
     plan.set_hexpand(true);
     plan.set_xalign(0.0);

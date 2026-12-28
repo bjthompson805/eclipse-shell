@@ -17,12 +17,12 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::command::HELPER;
 use crate::n1wifi;
 
 const CONTROL_DIR: &str = "/var/run/wpa_supplicant";
 const REPLY_WAIT: Duration = Duration::from_secs(5);
 const JOIN_WAIT: Duration = Duration::from_secs(30);
-const HELPER: &str = "/usr/local/libexec/eclipse-shell-priv";
 /// eclipse-shell-priv's known N1 networks, one root-only key file per SSID in hex.
 const N1_KEYS: &str = "/var/db/eclipse-shell/wifi";
 const LOADER_CONF: &str = "/boot/loader.conf";

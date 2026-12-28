@@ -74,20 +74,9 @@ fn body(s: f64, stats: &Stats) -> gtk::Box {
     let px = |v: f64| (v * s).round() as i32;
     let columns = core_columns(stats.cores.len());
     let inner = (columns as f64 * CORE_CELL + (columns - 1) as f64 * GAP) * s;
-    let column = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(px(11.0))
-        .width_request(inner.round() as i32)
-        .margin_top(px(13.0))
-        .margin_bottom(px(14.0))
-        .margin_start(px(16.0))
-        .margin_end(px(16.0))
-        .build();
-
-    let header = gtk::Box::new(gtk::Orientation::Horizontal, px(8.0));
-    header.append(&theme::filled_icon_glyph("monitor_heart", 16.0 * s, theme::palette().accent));
-    header.append(&TextStyle::new(10.0 * s, pango::Weight::Semibold, SUBTLE).tracking(1.6 * s).label("RESOURCES"));
-    column.append(&header);
+    let column = popout::inset_column(s, 11.0);
+    column.set_width_request(inner.round() as i32);
+    column.append(&popout::header(s, "monitor_heart", "Resources"));
 
     if let Some(cpu) = stats.cpu {
         column.append(&metric(s, "CPU", &format!("{cpu}%"), &stats.cpu_history, 100.0, cpu > 85));

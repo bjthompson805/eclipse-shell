@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 use gtk::glib;
 use gtk4 as gtk;
 
-const HELPER: &str = "/usr/local/libexec/eclipse-shell-priv";
+use crate::command::HELPER;
 
 /// Whether `program` can run, installing `package` first if it's missing.
 /// Blocks for the install (seconds), so call it off the main thread.

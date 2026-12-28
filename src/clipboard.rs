@@ -8,6 +8,8 @@ use std::collections::HashMap;
 use gtk::{gdk, gio, glib};
 use gtk4 as gtk;
 
+use crate::command::output;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clip {
     /// cliphist's id, newest highest.
@@ -137,13 +139,6 @@ fn run_with_id(script: &str, id: &str) {
     if let Ok(p) = gio::Subprocess::newv(&argv, gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE) {
         p.wait_async(gio::Cancellable::NONE, |_| {});
     }
-}
-
-async fn output(argv: &[&str]) -> Option<String> {
-    let argv: Vec<&std::ffi::OsStr> = argv.iter().map(std::ffi::OsStr::new).collect();
-    let process = gio::Subprocess::newv(&argv, gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE).ok()?;
-    let (stdout, _) = process.communicate_utf8_future(None).await.ok()?;
-    stdout.map(String::from)
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ use gtk::{cairo, gdk, gio, glib, pango};
 use gtk4 as gtk;
 
 use crate::popout::{self, Anchor, Popout};
-use crate::theme::{self, Rgba, TextStyle, CREAM, DIM, FAINT, MOON_GLOW, SUBTLE};
+use crate::theme::{self, Rgba, TextStyle, CREAM, DIM, FAINT, MOON_GLOW};
 use crate::traffic::{self, format_bytes, Rate, Traffic};
 use crate::wifi;
 
@@ -124,22 +124,9 @@ impl TrafficPopout {
         let s = self.popout.scale();
         let px = |v: f64| (v * s).round() as i32;
         let palette = theme::palette();
-        let column = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(px(12.0))
-            .width_request(px(WIDTH) - 2 * px(16.0))
-            .margin_top(px(13.0))
-            .margin_bottom(px(14.0))
-            .margin_start(px(16.0))
-            .margin_end(px(16.0))
-            .build();
+        let column = popout::column(s, WIDTH, 12.0);
 
-        let head = gtk::Box::new(gtk::Orientation::Horizontal, px(8.0));
-        head.append(&theme::filled_icon_glyph("swap_vert", 16.0 * s, palette.accent));
-        let title = TextStyle::new(10.0 * s, pango::Weight::Semibold, SUBTLE).tracking(1.6 * s).label("TRAFFIC");
-        title.set_hexpand(true);
-        title.set_xalign(0.0);
-        head.append(&title);
+        let head = popout::header(s, "swap_vert", "Traffic");
         head.append(&TextStyle::new(10.0 * s, pango::Weight::Medium, DIM).label(&self.link_name(t)));
         column.append(&head);
 

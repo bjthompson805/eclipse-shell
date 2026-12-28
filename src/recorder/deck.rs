@@ -68,27 +68,13 @@ impl Deck {
     fn rebuild(self: &Rc<Self>) {
         let s = self.popout.scale();
         let px = |v: f64| (v * s).round() as i32;
-        let palette = theme::palette();
         let on = active();
         self.was_active.set(on);
         *self.clock.borrow_mut() = None;
-        let column = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(px(8.0))
-            .width_request(px(WIDTH) - 2 * px(16.0))
-            .margin_top(px(13.0))
-            .margin_bottom(px(14.0))
-            .margin_start(px(16.0))
-            .margin_end(px(16.0))
-            .build();
+        let column = popout::column(s, WIDTH, 8.0);
 
         let all = recordings();
-        let head = gtk::Box::new(gtk::Orientation::Horizontal, px(8.0));
-        head.append(&theme::filled_icon_glyph("fiber_manual_record", 16.0 * s, palette.accent));
-        let title = TextStyle::new(10.0 * s, pango::Weight::Semibold, SUBTLE).tracking(1.6 * s).label("RECORD");
-        title.set_hexpand(true);
-        title.set_xalign(0.0);
-        head.append(&title);
+        let head = popout::header(s, "fiber_manual_record", "Record");
         if !all.is_empty() {
             head.append(&TextStyle::new(10.0 * s, pango::Weight::Medium, DIM).label(&all.len().to_string()));
         }

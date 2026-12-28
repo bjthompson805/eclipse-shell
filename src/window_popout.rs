@@ -15,7 +15,7 @@ use gtk4 as gtk;
 use serde::Deserialize;
 
 use crate::popout::{self, Anchor, Popout};
-use crate::theme::{self, TextStyle, CREAM, DIM, SUBTLE};
+use crate::theme::{TextStyle, CREAM, DIM, SUBTLE};
 use crate::{hyprland, icons};
 
 const NAMESPACE: &str = "eclipse-shell-window";
@@ -118,20 +118,8 @@ impl WindowPopout {
 
 fn body(s: f64, window: Option<&Active>, monitor: &str, process: &Process) -> gtk::Box {
     let px = |v: f64| (v * s).round() as i32;
-    let column = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(px(11.0))
-        .width_request(px(280.0) - 2 * px(16.0))
-        .margin_top(px(13.0))
-        .margin_bottom(px(14.0))
-        .margin_start(px(16.0))
-        .margin_end(px(16.0))
-        .build();
-
-    let header = gtk::Box::new(gtk::Orientation::Horizontal, px(8.0));
-    header.append(&theme::filled_icon_glyph("select_window", 16.0 * s, theme::palette().accent));
-    header.append(&TextStyle::new(10.0 * s, pango::Weight::Semibold, SUBTLE).tracking(1.6 * s).label("WINDOW"));
-    column.append(&header);
+    let column = popout::column(s, 280.0, 11.0);
+    column.append(&popout::header(s, "select_window", "Window"));
 
     let Some(w) = window else {
         let none = TextStyle::new(11.0 * s, pango::Weight::Normal, DIM).label("No focused window");

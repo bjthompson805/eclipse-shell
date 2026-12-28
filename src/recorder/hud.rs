@@ -628,7 +628,7 @@ impl Hud {
     fn toggle_mute(self: &Rc<Self>, node: &'static str) {
         let hud = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let _ = crate::audio::output(&["wpctl", "set-mute", node, "toggle"]).await;
+            let _ = crate::command::output(&["wpctl", "set-mute", node, "toggle"]).await;
             if let Some(hud) = hud.upgrade() {
                 hud.read_mutes();
             }
@@ -709,7 +709,7 @@ fn fused(cr: &cairo::Context, u0: f64, w: f64, top: f64, radius: f64, fillet: f6
 }
 
 async fn muted(node: &str) -> bool {
-    crate::audio::output(&["wpctl", "get-volume", node]).await.is_some_and(|o| o.contains("MUTED"))
+    crate::command::output(&["wpctl", "get-volume", node]).await.is_some_and(|o| o.contains("MUTED"))
 }
 
 /// The six-dot grip that pulls the island free.

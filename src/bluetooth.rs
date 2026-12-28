@@ -18,7 +18,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-const HELPER: &str = "/usr/local/libexec/eclipse-shell-priv";
+use crate::command::HELPER;
+
 const HOSTS: &str = "/etc/bluetooth/hosts";
 /// eclipse-shell-priv's marker for an adapter that's there but switched off.
 const OFF_MARKER: &str = "/var/run/eclipse-shell-bt.off";

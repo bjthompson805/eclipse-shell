@@ -19,7 +19,7 @@ use crate::hint;
 use crate::hyprland::{self, Layout, Placed, Screen};
 use crate::icons;
 use crate::popout::{self, on_hover, Anchor, Popout};
-use crate::theme::{self, TextStyle, CREAM, DIM, FAINT, SUBTLE};
+use crate::theme::{self, TextStyle, CREAM, DIM, FAINT};
 
 const NAMESPACE: &str = "eclipse-shell-workspaces";
 const TILE_WIDTH: f64 = 170.0;
@@ -90,22 +90,9 @@ impl WorkspacesPopout {
     }
 
     fn body(self: &Rc<Self>, s: f64, layout: &Layout, screen: &Screen) -> gtk::Box {
-        let px = |v: f64| (v * s).round() as i32;
-        let column = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(px(12.0))
-            .margin_top(px(13.0))
-            .margin_bottom(px(14.0))
-            .margin_start(px(16.0))
-            .margin_end(px(16.0))
-            .build();
+        let column = popout::inset_column(s, 12.0);
 
-        let head = gtk::Box::new(gtk::Orientation::Horizontal, px(8.0));
-        head.append(&theme::filled_icon_glyph("space_dashboard", 16.0 * s, theme::palette().accent));
-        let title = TextStyle::new(10.0 * s, pango::Weight::Semibold, SUBTLE).tracking(1.6 * s).label("WORKSPACES");
-        title.set_hexpand(true);
-        title.set_xalign(0.0);
-        head.append(&title);
+        let head = popout::header(s, "space_dashboard", "Workspaces");
         head.append(&TextStyle::new(9.5 * s, pango::Weight::Medium, FAINT).label("Drag a window to move it"));
         column.append(&head);
 

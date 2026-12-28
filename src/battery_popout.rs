@@ -15,11 +15,11 @@ use gtk::prelude::*;
 use gtk::{cairo, gdk, gio, glib, pango};
 use gtk4 as gtk;
 
+use crate::command::{output, HELPER};
 use crate::popout::{self, Anchor, Popout};
 use crate::theme::{self, Rgba, TextStyle, BRIGHT, CREAM, FAINT, FLAME, ICON_DIM, SUBTLE};
 
 const NAMESPACE: &str = "eclipse-shell-battery";
-const HELPER: &str = "/usr/local/libexec/eclipse-shell-priv";
 const LIMIT_STATE: &str = "/var/db/eclipse-shell/charge-limit";
 const TICK: Duration = Duration::from_secs(5);
 const LIMIT_STEP: u32 = 5;
@@ -137,8 +137,6 @@ impl Reading {
 
 pub struct BatteryPopout {
     popout: Rc<Popout>,
-    /// Bumped on every open, so a stale ticker from an earlier open stops.
-    generation: Cell<u32>,
     /// What the card shows: the last reading.
     reading: RefCell<Reading>,
     /// A change is running; the controls ignore clicks until it finishes.
@@ -147,7 +145,7 @@ pub struct BatteryPopout {
 
 impl BatteryPopout {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
-        let battery = Rc::new(Self { popout: Popout::new(app, NAMESPACE), generation: Cell::new(0), reading: RefCell::default(), busy: Rc::default() });
+        let battery = Rc::new(Self { popout: Popout::new(app, NAMESPACE), reading: RefCell::default(), busy: Rc::default() });
         // A first reading for the first open to show.
         let first = battery.clone();
         glib::spawn_future_local(async move { first.refresh().await });
@@ -168,16 +166,8 @@ impl BatteryPopout {
         self.popout.show(Anchor::Under(x));
         let battery = self.clone();
         glib::spawn_future_local(async move { battery.refresh().await });
-
-        let generation = self.generation.get() + 1;
-        self.generation.set(generation);
-        let battery = Rc::downgrade(self);
-        glib::timeout_add_local(TICK, move || match battery.upgrade() {
-            Some(b) if b.popout.is_open() && b.generation.get() == generation => {
-                glib::spawn_future_local(async move { b.refresh().await });
-                glib::ControlFlow::Continue
-            }
-            _ => glib::ControlFlow::Break,
+        self.popout.while_open(self, TICK, |battery, _| {
+            glib::spawn_future_local(async move { battery.refresh().await });
         });
     }
 
@@ -221,15 +211,7 @@ impl BatteryPopout {
 
     fn body(self: &Rc<Self>, s: f64, r: &Reading) -> gtk::Box {
         let px = |v: f64| (v * s).round() as i32;
-        let column = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(px(11.0))
-            .width_request(px(260.0) - 2 * px(16.0))
-            .margin_top(px(13.0))
-            .margin_bottom(px(14.0))
-            .margin_start(px(16.0))
-            .margin_end(px(16.0))
-            .build();
+        let column = popout::column(s, 260.0, 11.0);
         let palette = theme::palette();
 
         let header = gtk::Box::new(gtk::Orientation::Horizontal, px(8.0));
@@ -239,7 +221,7 @@ impl BatteryPopout {
             _ => ("battery_full", palette.accent),
         };
         header.append(&theme::filled_icon_glyph(glyph, 16.0 * s, glyph_color));
-        header.append(&TextStyle::new(10.0 * s, pango::Weight::Semibold, SUBTLE).tracking(1.6 * s).label("BATTERY"));
+        header.append(&popout::title(s, "Battery"));
         column.append(&header);
 
         let charge = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -439,13 +421,6 @@ fn read_limit() -> Option<ChargeLimit> {
         end: settings.get("end").and_then(|e| e.parse().ok()).unwrap_or(80),
         full_when_off: settings.get("full_when_off") == Some(&"true"),
     })
-}
-
-async fn output(argv: &[&str]) -> Option<String> {
-    let argv: Vec<&std::ffi::OsStr> = argv.iter().map(std::ffi::OsStr::new).collect();
-    let process = gio::Subprocess::newv(&argv, gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE).ok()?;
-    let (stdout, _) = process.communicate_utf8_future(None).await.ok()?;
-    stdout.map(String::from)
 }
 
 // ---- pieces ------------------------------------------------------------------

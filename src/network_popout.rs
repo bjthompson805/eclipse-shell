@@ -19,12 +19,12 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use gtk4 as gtk;
 
-use crate::popout::{self, on_click, on_hover, Anchor, Popout};
+use crate::command::HELPER;
+use crate::popout::{self, note, on_click, on_hover, Anchor, Popout};
 use crate::theme::{self, TextStyle, CREAM, FAINT, FLAME, ICON_DIM, SUBTLE};
 use crate::wifi::{self, Network, Status};
 
 const NAMESPACE: &str = "eclipse-shell-network";
-const HELPER: &str = "/usr/local/libexec/eclipse-shell-priv";
 const TICK: Duration = Duration::from_secs(3);
 /// A connected supplicant doesn't rescan by itself, so rescan every this many ticks.
 const SCAN_EVERY: u32 = 7;
@@ -42,8 +42,6 @@ struct Live {
 
 pub struct NetworkPopout {
     popout: Rc<Popout>,
-    /// Bumped on every open, so a stale ticker from an earlier open stops.
-    generation: Cell<u32>,
     status: RefCell<Rc<Status>>,
     shape: RefCell<String>,
     live: RefCell<Live>,
@@ -63,7 +61,6 @@ impl NetworkPopout {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
         let network = Rc::new(Self {
             popout: Popout::new(app, NAMESPACE),
-            generation: Cell::new(0),
             status: RefCell::default(),
             shape: RefCell::default(),
             live: RefCell::default(),
@@ -104,21 +101,11 @@ impl NetworkPopout {
         self.popout.show(Anchor::Under(x));
         let network = self.clone();
         glib::spawn_future_local(async move { network.poll().await });
-
-        let generation = self.generation.get() + 1;
-        self.generation.set(generation);
-        let ticks = Cell::new(0);
-        let network = Rc::downgrade(self);
-        glib::timeout_add_local(TICK, move || match network.upgrade() {
-            Some(n) if n.popout.is_open() && n.generation.get() == generation => {
-                ticks.set(ticks.get() + 1);
-                if ticks.get() % SCAN_EVERY == 0 {
-                    blocking(wifi::scan, |_| {});
-                }
-                glib::spawn_future_local(async move { n.poll().await });
-                glib::ControlFlow::Continue
+        self.popout.while_open(self, TICK, |network, ticks| {
+            if ticks % SCAN_EVERY == 0 {
+                blocking(wifi::scan, |_| {});
             }
-            _ => glib::ControlFlow::Break,
+            glib::spawn_future_local(async move { network.poll().await });
         });
     }
 
@@ -339,22 +326,8 @@ impl NetworkPopout {
     }
 
     fn body(self: &Rc<Self>, s: f64, status: &Status) -> gtk::Box {
-        let px = |v: f64| (v * s).round() as i32;
-        let column = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(px(11.0))
-            .width_request(px(WIDTH) - 2 * px(16.0))
-            .margin_top(px(13.0))
-            .margin_bottom(px(14.0))
-            .margin_start(px(16.0))
-            .margin_end(px(16.0))
-            .build();
-        let palette = theme::palette();
-
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, px(8.0));
-        header.append(&theme::filled_icon_glyph(if status.wired.is_some() { "lan" } else { "wifi" }, 16.0 * s, palette.accent));
-        header.append(&TextStyle::new(10.0 * s, pango::Weight::Semibold, SUBTLE).tracking(1.6 * s).label("NETWORK"));
-        column.append(&header);
+        let column = popout::column(s, WIDTH, 11.0);
+        column.append(&popout::header(s, if status.wired.is_some() { "lan" } else { "wifi" }, "Network"));
 
         let mut live = self.live.borrow_mut();
         if status.wired.is_some() {
@@ -439,9 +412,7 @@ impl NetworkPopout {
             if let Some((ssid, why)) = &*self.failure.borrow()
                 && ssid == &net.ssid
             {
-                let failed = TextStyle::new(9.5 * s, pango::Weight::Medium, theme::palette().accent_lit).label(why);
-                failed.set_xalign(0.0);
-                failed.set_wrap(true);
+                let failed = popout::failure(s, why);
                 failed.set_margin_start(px(10.0));
                 list.append(&failed);
             }
@@ -456,19 +427,7 @@ impl NetworkPopout {
     fn network_row(self: &Rc<Self>, s: f64, net: &Network) -> gtk::Overlay {
         let px = |v: f64| (v * s).round() as i32;
         let palette = theme::palette();
-        let hovered = Rc::new(Cell::new(false));
-        let background = gtk::DrawingArea::new();
         let connected = net.connected;
-        background.set_draw_func({
-            let hovered = hovered.clone();
-            move |_, cr, w, h| {
-                let palette = theme::palette();
-                let fill = if connected { palette.accent.alpha(0.14) } else if hovered.get() { palette.raised } else { return };
-                theme::rounded_rect(cr, 0.0, 0.0, f64::from(w), f64::from(h), 8.0 * s);
-                theme::set_source(cr, fill);
-                let _ = cr.fill();
-            }
-        });
 
         let content = gtk::Box::builder().spacing(px(7.0)).height_request(px(30.0)).margin_start(px(10.0)).margin_end(px(10.0)).build();
         let (weight, color) = if connected { (pango::Weight::Semibold, palette.accent_lit) } else { (pango::Weight::Medium, SUBTLE) };
@@ -488,14 +447,7 @@ impl NetworkPopout {
         content.append(&signal);
         self.live.borrow_mut().signals.push((net.ssid.clone(), signal));
 
-        let row = gtk::Overlay::new();
-        row.set_child(Some(&background));
-        row.add_overlay(&content);
-        row.set_measure_overlay(&content, true);
-        on_hover(&row, move |inside| {
-            hovered.set(inside);
-            background.queue_draw();
-        });
+        let row = popout::row(s, &content, connected);
         let (network, net) = (Rc::downgrade(self), net.clone());
         on_click(&row, move || network.upgrade().into_iter().for_each(|n| n.pick(&net)));
         row
@@ -587,13 +539,6 @@ fn joined_line(status: &Status, joined: &Network) -> String {
     let mut parts = vec![joined.ssid.clone(), format!("{}%", (joined.signal * 100.0).round())];
     parts.extend(status.wifi_ip.clone());
     parts.join(" · ")
-}
-
-fn note(s: f64, text: &str) -> gtk::Label {
-    let label = TextStyle::new(10.5 * s, pango::Weight::Normal, FAINT).label(text);
-    label.set_xalign(0.0);
-    label.set_wrap(true);
-    label
 }
 
 #[cfg(test)]

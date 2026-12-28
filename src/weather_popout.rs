@@ -16,7 +16,7 @@ use gtk4 as gtk;
 
 use crate::hint;
 use crate::popout::{self, on_hover, Anchor, Popout};
-use crate::theme::{self, TextStyle, CREAM, DIM, FAINT, FLAME, HAIR, ICON_DIM, MOON_GLOW, SUBTLE, SUN_GOLD};
+use crate::theme::{self, TextStyle, CREAM, DIM, FLAME, HAIR, ICON_DIM, MOON_GLOW, SUBTLE, SUN_GOLD};
 use crate::config;
 use crate::weather::{self, Day, Forecast, Hour};
 
@@ -87,25 +87,11 @@ impl WeatherPopout {
 }
 
 fn column(s: f64) -> gtk::Box {
-    let px = |v: f64| (v * s).round() as i32;
-    gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(px(12.0))
-        .width_request(px(WIDTH) - 2 * px(16.0))
-        .margin_top(px(13.0))
-        .margin_bottom(px(14.0))
-        .margin_start(px(16.0))
-        .margin_end(px(16.0))
-        .build()
+    popout::column(s, WIDTH, 12.0)
 }
 
 fn header(s: f64, glyph: &str, city: &str) -> gtk::Box {
-    let head = gtk::Box::new(gtk::Orientation::Horizontal, (8.0 * s).round() as i32);
-    head.append(&theme::filled_icon_glyph(glyph, 16.0 * s, theme::palette().accent));
-    let title = TextStyle::new(10.0 * s, pango::Weight::Semibold, SUBTLE).tracking(1.6 * s).label("WEATHER");
-    title.set_hexpand(true);
-    title.set_xalign(0.0);
-    head.append(&title);
+    let head = popout::header(s, glyph, "Weather");
     head.append(&TextStyle::new(10.0 * s, pango::Weight::Medium, DIM).label(city));
     head
 }
@@ -114,10 +100,7 @@ fn header(s: f64, glyph: &str, city: &str) -> gtk::Box {
 fn note(s: f64, glyph: &str, text: &str) -> gtk::Box {
     let column = column(s);
     column.append(&header(s, glyph, ""));
-    let note = TextStyle::new(10.5 * s, pango::Weight::Normal, FAINT).label(text);
-    note.set_xalign(0.0);
-    note.set_wrap(true);
-    column.append(&note);
+    column.append(&popout::note(s, text));
     column
 }
 

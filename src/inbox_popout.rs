@@ -92,23 +92,10 @@ impl InboxPopout {
 
     fn body(self: &Rc<Self>, s: f64) -> gtk::Box {
         let px = |v: f64| (v * s).round() as i32;
-        let column = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(px(10.0))
-            .width_request(px(WIDTH) - 2 * px(16.0))
-            .margin_top(px(13.0))
-            .margin_bottom(px(14.0))
-            .margin_start(px(16.0))
-            .margin_end(px(16.0))
-            .build();
+        let column = popout::column(s, WIDTH, 10.0);
         let all = notifications::all();
 
-        let head = gtk::Box::new(gtk::Orientation::Horizontal, px(8.0));
-        head.append(&theme::filled_icon_glyph("notifications", 16.0 * s, theme::palette().accent));
-        let title = TextStyle::new(10.0 * s, pango::Weight::Semibold, SUBTLE).tracking(1.6 * s).label("NOTIFICATIONS");
-        title.set_hexpand(true);
-        title.set_xalign(0.0);
-        head.append(&title);
+        let head = popout::header(s, "notifications", "Notifications");
         if !all.is_empty() {
             head.append(&text_button(s, "Clear all", notifications::clear));
         }

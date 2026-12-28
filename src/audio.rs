@@ -11,6 +11,7 @@ use std::time::Duration;
 use gtk::gio;
 use gtk4 as gtk;
 
+use crate::command::output;
 use crate::fader::{self, Fader};
 
 /// The most often a drag sends a volume.
@@ -172,13 +173,6 @@ fn device_glyph(kind: Kind, props: &serde_json::Value) -> &'static str {
         _ if kind == Kind::Input => "mic",
         _ => "speaker",
     }
-}
-
-pub async fn output(argv: &[&str]) -> Option<String> {
-    let argv: Vec<&std::ffi::OsStr> = argv.iter().map(std::ffi::OsStr::new).collect();
-    let process = gio::Subprocess::newv(&argv, gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE).ok()?;
-    let (stdout, _) = process.communicate_utf8_future(None).await.ok()?;
-    stdout.map(String::from)
 }
 
 pub fn spawn(argv: &[&str]) {

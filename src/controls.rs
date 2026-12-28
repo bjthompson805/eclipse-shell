@@ -20,6 +20,7 @@ use gtk::{gio, glib, pango};
 use gtk4 as gtk;
 
 use crate::calendar::Calendar;
+use crate::command::HELPER;
 use crate::display_popout::{read_brightness, set_brightness, MIN_BRIGHTNESS};
 use crate::fader::{self, Fader};
 use crate::hint;
@@ -38,7 +39,6 @@ const WIDTH: f64 = 410.0;
 const POLL: Duration = Duration::from_secs(2);
 /// A toggle's change shows up in its state after about this long.
 const SETTLE: Duration = Duration::from_millis(700);
-const HELPER: &str = "/usr/local/libexec/eclipse-shell-priv";
 /// Toggles in a row; more wrap behind the chevron.
 const PER_ROW: usize = 5;
 /// The apps row: glyph, name, and the eclipse-shell command that opens it.

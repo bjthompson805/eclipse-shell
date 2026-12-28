@@ -135,15 +135,8 @@ impl ClipboardPopout {
             }
         });
 
-        let column = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(px(10.0))
-            .width_request(px(WIDTH) - 2 * px(16.0))
-            .margin_top(px(13.0))
-            .margin_bottom(px(12.0))
-            .margin_start(px(16.0))
-            .margin_end(px(16.0))
-            .build();
+        let column = popout::column(s, WIDTH, 10.0);
+        column.set_margin_bottom(px(12.0));
         let head = gtk::Box::builder().spacing(px(10.0)).height_request(px(28.0)).build();
         head.append(&theme::filled_icon_glyph("content_paste", 16.0 * s, theme::palette().accent));
         head.append(&search);

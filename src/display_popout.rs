@@ -11,13 +11,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gtk::prelude::*;
-use gtk::{gdk, gio, glib, pango};
+use gtk::{gdk, gio, glib};
 use gtk4 as gtk;
 
 use crate::fader::{self, Fader};
 use crate::hyprland;
 use crate::popout::{self, Anchor, Popout};
-use crate::theme::{self, TextStyle, SUBTLE};
 
 const NAMESPACE: &str = "eclipse-shell-display";
 const TICK: Duration = Duration::from_secs(1);
@@ -33,15 +32,13 @@ thread_local! {
 
 pub struct DisplayPopout {
     popout: Rc<Popout>,
-    /// Bumped on every open, so a stale ticker from an earlier open stops.
-    generation: Cell<u32>,
     brightness: RefCell<Option<Rc<Fader>>>,
     vibrance: RefCell<Option<Rc<Fader>>>,
 }
 
 impl DisplayPopout {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
-        Rc::new(Self { popout: Popout::new(app, NAMESPACE), generation: Cell::new(0), brightness: RefCell::default(), vibrance: RefCell::default() })
+        Rc::new(Self { popout: Popout::new(app, NAMESPACE), brightness: RefCell::default(), vibrance: RefCell::default() })
     }
 
     pub fn set_monitor(&self, monitor: Option<gdk::Monitor>) {
@@ -67,20 +64,13 @@ impl DisplayPopout {
         });
 
         // Brightness keys and idle dimming change the backlight behind our back.
-        let generation = self.generation.get() + 1;
-        self.generation.set(generation);
-        let display = Rc::downgrade(self);
-        glib::timeout_add_local(TICK, move || match display.upgrade() {
-            Some(d) if d.popout.is_open() && d.generation.get() == generation => {
-                glib::spawn_future_local(async move {
-                    let fader = d.brightness.borrow().clone();
-                    if let (Some(fader), Some(value)) = (fader, read_brightness().await) {
-                        fader.show(value, false);
-                    }
-                });
-                glib::ControlFlow::Continue
-            }
-            _ => glib::ControlFlow::Break,
+        self.popout.while_open(self, TICK, |display, _| {
+            glib::spawn_future_local(async move {
+                let fader = display.brightness.borrow().clone();
+                if let (Some(fader), Some(value)) = (fader, read_brightness().await) {
+                    fader.show(value, false);
+                }
+            });
         });
     }
 
@@ -91,20 +81,8 @@ impl DisplayPopout {
 
     fn body(&self, s: f64, brightness: Option<f64>) -> gtk::Box {
         let px = |v: f64| (v * s).round() as i32;
-        let column = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(px(11.0))
-            .width_request(px(WIDTH) - 2 * px(16.0))
-            .margin_top(px(13.0))
-            .margin_bottom(px(14.0))
-            .margin_start(px(16.0))
-            .margin_end(px(16.0))
-            .build();
-
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, px(8.0));
-        header.append(&theme::filled_icon_glyph("light_mode", 16.0 * s, theme::palette().accent));
-        header.append(&TextStyle::new(10.0 * s, pango::Weight::Semibold, SUBTLE).tracking(1.6 * s).label("DISPLAY"));
-        column.append(&header);
+        let column = popout::column(s, WIDTH, 11.0);
+        column.append(&popout::header(s, "light_mode", "Display"));
 
         let faders = gtk::Box::new(gtk::Orientation::Vertical, px(6.0));
         let options = |glyph, floor, send_every| fader::Options { glyphs: (glyph, glyph), glyph_px: 17.0 * s, inline: true, floor, send_every: Duration::from_millis(send_every) };

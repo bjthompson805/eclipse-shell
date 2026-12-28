@@ -10,6 +10,7 @@ mod capture;
 mod app_window;
 mod clipboard;
 mod clipboard_popout;
+mod command;
 mod controls;
 mod deps;
 mod config;
@@ -552,7 +553,7 @@ fn main() -> glib::ExitCode {
                 if let (Some(argv), Some(surfaces)) = (argv, surfaces.get()) {
                     let osd = surfaces.osd.clone();
                     glib::spawn_future_local(async move {
-                        audio::output(argv).await;
+                        command::output(argv).await;
                         osd.level(true);
                     });
                 }
