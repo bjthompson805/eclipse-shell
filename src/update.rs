@@ -49,7 +49,9 @@ fn git(repo: &Path, args: &[&str]) -> Option<String> {
 /// the reason, for the page.
 pub fn status() -> Result<Status, String> {
     let repo = repo().ok_or("No checkout recorded; run install.sh from one.")?;
-    let _ = git(&repo, &["fetch", "-q", "origin"]);
+    // Not into FETCH_HEAD: an update's pull may be running, reads its branch
+    // from there, and refuses to merge when this has added a second one.
+    let _ = git(&repo, &["fetch", "-q", "--no-write-fetch-head", "origin"]);
     let branch = git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
     // What install.sh last installed, not what the checkout has: a pull
     // without an install still leaves those commits to apply.
