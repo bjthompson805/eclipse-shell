@@ -41,6 +41,8 @@ pub struct MixerPopout {
 
 impl MixerPopout {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
+        // A first reading for the first open to show.
+        glib::spawn_future_local(audio::read());
         Rc::new(Self {
             popout: Popout::new(app, NAMESPACE),
             generation: Cell::new(0),
@@ -60,13 +62,13 @@ impl MixerPopout {
         if self.popout.is_open() {
             return self.popout.hide();
         }
+        // Open at once on the last reading; the new one updates it in place.
         self.picking.set(None);
-        self.shape.borrow_mut().clear();
+        *self.graph.borrow_mut() = audio::last();
+        self.rebuild();
+        self.popout.show(Anchor::Under(x));
         let mixer = self.clone();
-        glib::spawn_future_local(async move {
-            mixer.refresh().await;
-            mixer.popout.show(Anchor::Under(x));
-        });
+        glib::spawn_future_local(async move { mixer.refresh().await });
 
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
@@ -81,7 +83,7 @@ impl MixerPopout {
     }
 
     async fn refresh(self: &Rc<Self>) {
-        let graph = Rc::new(audio::read().await);
+        let graph = audio::read().await;
         *self.graph.borrow_mut() = graph.clone();
         if *self.shape.borrow() == graph.shape(self.picking.get()) {
             let faders = self.faders.borrow();

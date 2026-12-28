@@ -3,6 +3,7 @@
 //! from `pw-dump` and the volumes from `wpctl get-volume` (on OSS a node's own
 //! Props don't carry the hardware volume). Changes go through `wpctl`.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -74,7 +75,22 @@ impl Graph {
     }
 }
 
-pub async fn read() -> Graph {
+thread_local! {
+    static LAST: RefCell<Rc<Graph>> = RefCell::default();
+}
+
+/// The last graph [`read`], for a popout to open on while it reads a new one.
+pub fn last() -> Rc<Graph> {
+    LAST.with(|l| l.borrow().clone())
+}
+
+pub async fn read() -> Rc<Graph> {
+    let graph = Rc::new(read_graph().await);
+    LAST.with(|l| *l.borrow_mut() = graph.clone());
+    graph
+}
+
+async fn read_graph() -> Graph {
     let mut graph = Graph::default();
     let Some(dump) = output(&["pw-dump"]).await else { return graph };
     let Ok(objects) = serde_json::from_str::<Vec<serde_json::Value>>(&dump) else { return graph };
@@ -125,8 +141,9 @@ pub async fn read() -> Graph {
     graph.sink = defaults.get("default.audio.sink").and_then(|n| ids.get(n)).copied();
     graph.source = defaults.get("default.audio.source").and_then(|n| ids.get(n)).copied();
 
-    // "48 Volume: 0.56 [MUTED]"
-    let mut argv = vec!["sh".to_owned(), "-c".into(), r#"for i; do printf '%s ' "$i"; wpctl get-volume "$i"; done"#.into(), "sh".into()];
+    // "48 Volume: 0.56 [MUTED]". Each wpctl takes around 100 ms, nearly all of
+    // it waiting, so they run side by side.
+    let mut argv = vec!["sh".to_owned(), "-c".into(), r#"for i; do { v=$(wpctl get-volume "$i") && printf '%s %s\n' "$i" "$v"; } & done; wait"#.into(), "sh".into()];
     argv.extend(graph.nodes().map(|n| n.id.to_string()));
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
     let volumes = output(&argv).await.unwrap_or_default();

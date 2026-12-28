@@ -41,7 +41,7 @@ pub struct BluetoothPopout {
 
 impl BluetoothPopout {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
-        Rc::new(Self {
+        let bt = Rc::new(Self {
             popout: Popout::new(app, NAMESPACE),
             generation: Cell::new(0),
             status: RefCell::default(),
@@ -49,7 +49,11 @@ impl BluetoothPopout {
             scanning: Cell::new(false),
             busy: RefCell::default(),
             failure: RefCell::default(),
-        })
+        });
+        // A first reading for the first open to show.
+        let first = bt.clone();
+        glib::spawn_future_local(async move { first.refresh().await });
+        bt
     }
 
     pub fn set_monitor(&self, monitor: Option<gdk::Monitor>) {
@@ -62,12 +66,11 @@ impl BluetoothPopout {
             return self.popout.hide();
         }
         *self.failure.borrow_mut() = None;
-        self.shape.borrow_mut().clear();
+        // Open at once on the last reading; the new one replaces it if it differs.
+        self.rebuild();
+        self.popout.show(Anchor::Under(x));
         let bt = self.clone();
-        glib::spawn_future_local(async move {
-            bt.refresh().await;
-            bt.popout.show(Anchor::Under(x));
-        });
+        glib::spawn_future_local(async move { bt.refresh().await });
 
         let generation = self.generation.get() + 1;
         self.generation.set(generation);

@@ -55,7 +55,7 @@ pub struct ClipboardPopout {
 
 impl ClipboardPopout {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
-        Rc::new(Self {
+        let clipboard = Rc::new(Self {
             popout: Popout::new(app, NAMESPACE),
             clips: RefCell::default(),
             shown: RefCell::default(),
@@ -64,7 +64,11 @@ impl ClipboardPopout {
             selected: Rc::new(Cell::new(0)),
             confirming: Cell::new(false),
             generation: Rc::new(Cell::new(0)),
-        })
+        });
+        // A first list for the first open to show.
+        let first = clipboard.clone();
+        glib::spawn_future_local(async move { first.refresh().await });
+        clipboard
     }
 
     pub fn set_monitor(&self, monitor: Option<gdk::Monitor>) {
@@ -76,16 +80,25 @@ impl ClipboardPopout {
         if self.popout.is_open() {
             return self.popout.hide();
         }
+        // Open at once on the last list; what's been copied since follows.
+        self.build();
+        let x = f64::from(self.popout.monitor_width()) / 2.0;
+        self.popout.show(Anchor::Under(x));
+        if let Some(parts) = self.parts() {
+            parts.search.grab_focus();
+        }
         let clipboard = self.clone();
-        glib::spawn_future_local(async move {
-            *clipboard.clips.borrow_mut() = clipboard::list().await;
-            clipboard.build();
-            let x = f64::from(clipboard.popout.monitor_width()) / 2.0;
-            clipboard.popout.show(Anchor::Under(x));
-            if let Some(parts) = clipboard.parts() {
-                parts.search.grab_focus();
-            }
-        });
+        glib::spawn_future_local(async move { clipboard.refresh().await });
+    }
+
+    /// Reads the history, and lays the list out again if it changed.
+    async fn refresh(self: &Rc<Self>) {
+        let clips = clipboard::list().await;
+        if *self.clips.borrow() != clips {
+            *self.clips.borrow_mut() = clips;
+            self.filter();
+            self.paint_clear(self.popout.scale(), false);
+        }
     }
 
     fn parts(&self) -> Option<Rc<Parts>> {

@@ -6,7 +6,7 @@
 //! charge-limit file eclipse-shell-priv keeps. Changes go through eclipse-shell-priv (see
 //! src/bin/eclipse-shell-priv/), and the card is rebuilt from fresh readings once each finishes.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -76,14 +76,14 @@ impl Profile {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct ChargeLimit {
     enabled: bool,
     end: u32,
     full_when_off: bool,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 struct Reading {
     percent: u32,
     charging: bool,
@@ -139,13 +139,19 @@ pub struct BatteryPopout {
     popout: Rc<Popout>,
     /// Bumped on every open, so a stale ticker from an earlier open stops.
     generation: Cell<u32>,
+    /// What the card shows: the last reading.
+    reading: RefCell<Reading>,
     /// A change is running; the controls ignore clicks until it finishes.
     busy: Rc<Cell<bool>>,
 }
 
 impl BatteryPopout {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
-        Rc::new(Self { popout: Popout::new(app, NAMESPACE), generation: Cell::new(0), busy: Rc::default() })
+        let battery = Rc::new(Self { popout: Popout::new(app, NAMESPACE), generation: Cell::new(0), reading: RefCell::default(), busy: Rc::default() });
+        // A first reading for the first open to show.
+        let first = battery.clone();
+        glib::spawn_future_local(async move { first.refresh().await });
+        battery
     }
 
     pub fn set_monitor(&self, monitor: Option<gdk::Monitor>) {
@@ -157,11 +163,11 @@ impl BatteryPopout {
         if self.popout.is_open() {
             return self.popout.hide();
         }
+        // Open at once on the last reading; the new one replaces it if it differs.
+        self.rebuild();
+        self.popout.show(Anchor::Under(x));
         let battery = self.clone();
-        glib::spawn_future_local(async move {
-            battery.refresh().await;
-            battery.popout.show(Anchor::Under(x));
-        });
+        glib::spawn_future_local(async move { battery.refresh().await });
 
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
@@ -177,6 +183,14 @@ impl BatteryPopout {
 
     async fn refresh(self: &Rc<Self>) {
         let reading = read().await;
+        if *self.reading.borrow() != reading {
+            *self.reading.borrow_mut() = reading;
+            self.rebuild();
+        }
+    }
+
+    fn rebuild(self: &Rc<Self>) {
+        let reading = self.reading.borrow().clone();
         let s = self.popout.scale();
         self.popout.set_content(&popout::card(&self.body(s, &reading)));
     }

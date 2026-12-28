@@ -8,8 +8,8 @@
 //!
 //! Readings come from src/wifi.rs every few seconds while the card is open,
 //! with a fresh scan now and then. The card is only rebuilt when what it lists
-//! changes; signal and addresses are updated in place, so a password being
-//! typed survives. The radio goes through eclipse-shell-priv (see src/bin/eclipse-shell-priv/).
+//! changes, and not at all by a reading while a password is being typed;
+//! signal and addresses are updated in place. The radio goes through eclipse-shell-priv (see src/bin/eclipse-shell-priv/).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -61,7 +61,7 @@ pub struct NetworkPopout {
 
 impl NetworkPopout {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
-        Rc::new(Self {
+        let network = Rc::new(Self {
             popout: Popout::new(app, NAMESPACE),
             generation: Cell::new(0),
             status: RefCell::default(),
@@ -73,7 +73,11 @@ impl NetworkPopout {
             failure: RefCell::default(),
             scanning: Cell::new(false),
             radio_failed: Cell::new(false),
-        })
+        });
+        // A first reading for the first open to show.
+        let first = network.clone();
+        glib::spawn_future_local(async move { first.refresh().await });
+        network
     }
 
     pub fn set_monitor(&self, monitor: Option<gdk::Monitor>) {
@@ -90,12 +94,16 @@ impl NetworkPopout {
         *self.failure.borrow_mut() = None;
         self.radio_failed.set(false);
         self.shape.borrow_mut().clear();
+        // Open at once on the last reading; the new one updates it in place.
+        // Opening doesn't scan, unless there's nothing to list yet.
+        let nothing_listed = self.status.borrow().networks.is_empty();
+        if nothing_listed {
+            self.start_scan();
+        }
+        self.rebuild();
+        self.popout.show(Anchor::Under(x));
         let network = self.clone();
-        glib::spawn_future_local(async move {
-            network.refresh().await;
-            network.popout.show(Anchor::Under(x));
-            network.rescan();
-        });
+        glib::spawn_future_local(async move { network.poll().await });
 
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
@@ -107,16 +115,41 @@ impl NetworkPopout {
                 if ticks.get() % SCAN_EVERY == 0 {
                     blocking(wifi::scan, |_| {});
                 }
-                glib::spawn_future_local(async move { n.refresh().await });
+                glib::spawn_future_local(async move { n.poll().await });
                 glib::ControlFlow::Continue
             }
             _ => glib::ControlFlow::Break,
         });
     }
 
+    /// A reading nobody asked for. While a password is being typed the card
+    /// holds still for it: signals and addresses update, but networks coming,
+    /// going and changing places wait until it's done.
+    async fn poll(self: &Rc<Self>) {
+        self.read().await;
+        if self.asking.borrow().is_some() {
+            self.update_live();
+        } else {
+            self.show_reading();
+        }
+    }
+
+    /// A reading after something was changed here.
     async fn refresh(self: &Rc<Self>) {
-        let Ok(status) = gio::spawn_blocking(wifi::read).await else { return };
+        self.read().await;
+        self.show_reading();
+    }
+
+    async fn read(&self) {
+        let Ok(mut status) = gio::spawn_blocking(wifi::read).await else { return };
+        // A scan can miss a network; its password row needs it to stay.
+        if let Some(ssid) = &*self.asking.borrow() {
+            keep_network(&mut status.networks, &self.status.borrow().networks, ssid);
+        }
         *self.status.borrow_mut() = Rc::new(status);
+    }
+
+    fn show_reading(self: &Rc<Self>) {
         if *self.shape.borrow() == self.shape() {
             self.update_live();
         } else {
@@ -175,16 +208,21 @@ impl NetworkPopout {
     // ---- actions ---------------------------------------------------------
 
     fn rescan(self: &Rc<Self>) {
+        self.start_scan();
+        self.rebuild();
+    }
+
+    /// Starts a scan, unless one is running; the caller redraws the card.
+    fn start_scan(self: &Rc<Self>) {
         if self.scanning.replace(true) {
             return;
         }
-        self.rebuild();
         blocking(wifi::scan, |_| {});
         let network = Rc::downgrade(self);
         glib::timeout_add_local_once(SCAN_SPIN, move || {
             if let Some(n) = network.upgrade() {
                 n.scanning.set(false);
-                glib::spawn_future_local(async move { n.refresh().await });
+                glib::spawn_future_local(async move { n.poll().await });
             }
         });
     }
@@ -496,14 +534,22 @@ impl NetworkPopout {
         let enter = theme::icon_glyph("keyboard_return", 14.0 * s, theme::palette().accent_lit);
         on_click(&enter, move || submit());
         row.append(&enter);
-        // Focus once the card is on screen.
+        // Focus once the card is on screen. A plain grab_focus selects what's
+        // typed so far, and the next key would replace it all.
         let field = field.downgrade();
         glib::idle_add_local_once(move || {
             if let Some(f) = field.upgrade() {
-                f.grab_focus();
+                f.grab_focus_without_selecting();
             }
         });
         row
+    }
+}
+
+/// Carries `ssid` over from `old` if `networks` has lost it.
+fn keep_network(networks: &mut Vec<Network>, old: &[Network], ssid: &str) {
+    if !networks.iter().any(|n| n.ssid == ssid) {
+        networks.extend(old.iter().find(|n| n.ssid == ssid).cloned());
     }
 }
 
@@ -548,4 +594,26 @@ fn note(s: f64, text: &str) -> gtk::Label {
     label.set_xalign(0.0);
     label.set_wrap(true);
     label
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_network_a_password_is_typed_for() {
+        let net = |ssid: &str, signal| Network { ssid: ssid.into(), signal, ..Network::default() };
+        let old = [net("Home", 0.8), net("Cafe", 0.4)];
+        let names = |networks: &[Network]| networks.iter().map(|n| n.ssid.clone()).collect::<Vec<_>>();
+
+        let mut missed = vec![net("Home", 0.7)];
+        keep_network(&mut missed, &old, "Cafe");
+        assert_eq!(names(&missed), ["Home", "Cafe"]);
+
+        // Still in range: the new reading stands, and isn't doubled.
+        let mut seen = vec![net("Cafe", 0.9), net("Home", 0.7)];
+        keep_network(&mut seen, &old, "Cafe");
+        assert_eq!(names(&seen), ["Cafe", "Home"]);
+        assert_eq!(seen[0].signal, 0.9);
+    }
 }

@@ -26,6 +26,11 @@ const WIDTH: f64 = 300.0;
 pub const MIN_BRIGHTNESS: f64 = 0.05;
 const NEUTRAL_VIBRANCE: u32 = 50;
 
+thread_local! {
+    /// The panel's level as last read or set, for the popout to open on.
+    static LAST_BRIGHTNESS: Cell<Option<f64>> = const { Cell::new(None) };
+}
+
 pub struct DisplayPopout {
     popout: Rc<Popout>,
     /// Bumped on every open, so a stale ticker from an earlier open stops.
@@ -48,12 +53,17 @@ impl DisplayPopout {
         if self.popout.is_open() {
             return self.popout.hide();
         }
+        // Open at once on the last level read or set; the panel's own follows.
+        self.rebuild(LAST_BRIGHTNESS.get());
+        self.popout.show(Anchor::Under(x));
         let display = self.clone();
         glib::spawn_future_local(async move {
-            let brightness = read_brightness().await;
-            let s = display.popout.scale();
-            display.popout.set_content(&popout::card(&display.body(s, brightness)));
-            display.popout.show(Anchor::Under(x));
+            let Some(value) = read_brightness().await else { return };
+            let fader = display.brightness.borrow().clone();
+            match fader {
+                Some(fader) => fader.show(value, false),
+                None => display.rebuild(Some(value)),
+            }
         });
 
         // Brightness keys and idle dimming change the backlight behind our back.
@@ -72,6 +82,11 @@ impl DisplayPopout {
             }
             _ => glib::ControlFlow::Break,
         });
+    }
+
+    fn rebuild(&self, brightness: Option<f64>) {
+        let s = self.popout.scale();
+        self.popout.set_content(&popout::card(&self.body(s, brightness)));
     }
 
     fn body(&self, s: f64, brightness: Option<f64>) -> gtk::Box {
@@ -148,12 +163,14 @@ pub async fn read_brightness() -> Option<f64> {
     let process = gio::Subprocess::newv(&["backlight", "-f", &dev, "-q"].map(std::ffi::OsStr::new), gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE).ok()?;
     let (stdout, _) = process.communicate_utf8_future(None).await.ok()?;
     let percent: f64 = stdout?.trim().parse().ok()?;
+    LAST_BRIGHTNESS.set(Some(percent / 100.0));
     Some(percent / 100.0)
 }
 
 /// Sets the panel to `value` and saves it, to be set again at the next start.
 fn spawn_set(value: f64) -> Option<gio::Subprocess> {
     let dev = panel_device()?;
+    LAST_BRIGHTNESS.set(Some(value));
     let percent = (value * 100.0).round();
     let _ = std::fs::create_dir_all(state_dir());
     let _ = std::fs::write(brightness_file(), format!("{percent}\n"));

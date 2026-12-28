@@ -126,15 +126,15 @@ impl MediaPopout {
         if self.popout.is_open() {
             return self.popout.hide();
         }
+        // Open at once on what's known; the player's position and its stream's
+        // volume follow when they answer.
         *self.chosen.borrow_mut() = None;
-        *self.stream.borrow_mut() = None;
+        *self.stream.borrow_mut() = self.player().and_then(|p| find_stream(&audio::last().streams, &p));
         self.shape.borrow_mut().clear();
+        self.update();
+        self.popout.show(Anchor::Under(x));
         let popout = self.clone();
-        glib::spawn_future_local(async move {
-            popout.sync().await;
-            popout.update();
-            popout.popout.show(Anchor::Under(x));
-        });
+        glib::spawn_future_local(async move { popout.sync().await });
 
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
@@ -165,6 +165,7 @@ impl MediaPopout {
         let Some(player) = self.player() else { return };
         if let Some(at) = media::position(&player).await {
             self.clock.set(Clock { at, since: Instant::now(), running: player.playing });
+            self.show_position();
         }
         let graph = audio::read().await;
         let stream = find_stream(&graph.streams, &player);
