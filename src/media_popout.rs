@@ -84,7 +84,7 @@ pub struct MediaPopout {
 
 impl MediaPopout {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
-        Self::with_popout(Popout::new(app, NAMESPACE))
+        Self::with_popout(Popout::undockable(app, NAMESPACE))
     }
 
     /// Shown on `host`, e.g. a [`Popout::pane`] in a sidebar.
@@ -108,6 +108,13 @@ impl MediaPopout {
         let weak = Rc::downgrade(&popout);
         media::on_change(move || {
             if let Some(p) = weak.upgrade().filter(|p| p.popout.is_open()) {
+                p.update();
+            }
+        });
+        let weak = Rc::downgrade(&popout);
+        theme::on_palette_change(move || {
+            if let Some(p) = weak.upgrade().filter(|p| p.popout.is_open()) {
+                p.shape.borrow_mut().clear();
                 p.update();
             }
         });

@@ -24,7 +24,7 @@ pub struct UsagePopout {
 
 impl UsagePopout {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
-        let usage = Rc::new(Self { popout: Popout::new(app, NAMESPACE) });
+        let usage = Rc::new(Self { popout: Popout::undockable(app, NAMESPACE) });
         agent_usage::on_change({
             let usage = Rc::downgrade(&usage);
             move || usage.upgrade().into_iter().filter(|u| u.popout.is_open()).for_each(|u| u.rebuild())

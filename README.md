@@ -10,7 +10,10 @@ Early work in progress.
 ## What's there
 
 - **Bar:** workspace pills with per-window app icons, the focused window's
-  title, a clock, and a power button.
+  title, a clock, and a power button. The media, resources, traffic, mixer and
+  agent usage popouts come off it to stay open: pull the handle at the top of
+  the card, or click it. Drag the card back to the bar, or click its bar item,
+  to dock it again.
 - **Launcher:** fuzzy app search; while the query is empty, a card with a
   greeting, clock, weather and a day/night horizon. Hyprland blurs the desktop
   behind it. Apps show how many you have launched, one that fails says so in a

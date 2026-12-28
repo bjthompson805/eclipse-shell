@@ -4,6 +4,10 @@
 //! frame's edge line running round it, and opens by growing down out of the
 //! bar on a springy curve. A clip grows over the content, which keeps its full
 //! size, and the content fades in over the first quarter.
+//!
+//! The ones worth keeping open can be undocked (see [`float`]).
+
+mod float;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -56,6 +60,10 @@ pub struct Popout {
     /// Which [`Popout::while_open`] timer is current; an older one stops.
     timer: Cell<u32>,
     monitor: RefCell<Option<gdk::Monitor>>,
+    /// The monitor to open on next, set while floating on another.
+    next_monitor: RefCell<Option<gdk::Monitor>>,
+    /// For a popout that can be undocked.
+    float: Option<float::Float>,
     /// The card's resting distance from the top of the screen.
     top: Cell<f64>,
     /// Pane mode: the content goes here instead, at this scale (see [`Popout::pane`]).
@@ -64,6 +72,15 @@ pub struct Popout {
 
 impl Popout {
     pub fn new(app: &gtk::Application, namespace: &str) -> Rc<Self> {
+        Self::build(app, namespace, None)
+    }
+
+    /// A popout that can be pulled off the bar to stay open.
+    pub fn undockable(app: &gtk::Application, namespace: &str) -> Rc<Self> {
+        Self::build(app, namespace, Some(float::Float::new()))
+    }
+
+    fn build(app: &gtk::Application, namespace: &str, float: Option<float::Float>) -> Rc<Self> {
         let window = overlay::window(app, namespace, KeyboardMode::Exclusive);
         // The popout animates itself; Hyprland's own layer animations would
         // pop it open and leave a ghost fading out after it closes.
@@ -73,7 +90,8 @@ impl Popout {
         let catcher = gtk::DrawingArea::new();
         let seam = Rc::new(Cell::new(0.0));
         let card = gtk::Overlay::builder().valign(gtk::Align::Start).build();
-        card.set_child(Some(&body(seam.clone())));
+        let body = body(seam.clone(), float.as_ref().map(|f| f.freed.clone()).unwrap_or_default());
+        card.set_child(Some(&body));
         let curtain = curtain();
         curtain.set_margin_start(flare() as i32);
         curtain.set_margin_end(flare() as i32);
@@ -81,12 +99,29 @@ impl Popout {
         card.set_measure_overlay(&curtain, true);
         let layers = gtk::Overlay::new();
         layers.set_child(Some(&catcher));
+        if let Some(float) = &float {
+            layers.add_overlay(float.shadow());
+        }
         layers.add_overlay(&card);
-        let hints = hint::layer();
-        layers.add_overlay(&hints);
         window.set_child(Some(&layers));
 
-        let popout = Rc::new(Self { window, card, seam, curtain, hints, openness: Tween::closed(OPEN_MS, LINEAR), open: Cell::new(false), timer: Cell::new(0), monitor: RefCell::default(), top: Cell::new(0.0), pane: None });
+        let popout = Rc::new(Self {
+            window,
+            card,
+            seam,
+            curtain,
+            hints: hint::layer(),
+            openness: Tween::closed(OPEN_MS, LINEAR),
+            open: Cell::new(false),
+            timer: Cell::new(0),
+            monitor: RefCell::default(),
+            next_monitor: RefCell::default(),
+            float,
+            top: Cell::new(0.0),
+            pane: None,
+        });
+        popout.wire_float(&layers, &body);
+        layers.add_overlay(&popout.hints);
 
         let click = gtk::GestureClick::new();
         click.connect_released({
@@ -126,6 +161,8 @@ impl Popout {
             open: Cell::new(false),
             timer: Cell::new(0),
             monitor: RefCell::default(),
+            next_monitor: RefCell::default(),
+            float: None,
             top: Cell::new(0.0),
             pane: Some((holder.clone(), Cell::new(scale))),
         })
@@ -139,7 +176,12 @@ impl Popout {
     }
 
     pub fn set_monitor(&self, monitor: Option<gdk::Monitor>) {
-        *self.monitor.borrow_mut() = monitor;
+        *self.next_monitor.borrow_mut() = monitor.clone();
+        // One that can float may be open while the focus moves elsewhere; it
+        // stays where it is, at that monitor's scale.
+        if self.float.is_none() || !self.window.is_visible() {
+            *self.monitor.borrow_mut() = monitor;
+        }
     }
 
     pub fn is_open(&self) -> bool {
@@ -232,6 +274,7 @@ impl Popout {
                 self.card.set_halign(gtk::Align::Start);
                 self.card.set_margin_end(0);
                 self.card.set_margin_start(left.round() as i32);
+                self.hang(left.round(), s);
             }
         }
 
@@ -256,7 +299,11 @@ impl Popout {
         });
     }
 
+    /// Closes it, or puts it back on the bar if it's floating.
     pub fn hide(self: &Rc<Self>) {
+        if self.open.get() && self.floating() {
+            return self.dock();
+        }
         if let Some((holder, _)) = &self.pane {
             self.open.set(false);
             while let Some(child) = holder.first_child() {
@@ -281,12 +328,17 @@ impl Popout {
 
     /// Draws the card `t` of the way open.
     fn frame(&self, t: f64) {
+        if self.floating() && !self.open.get() {
+            self.fade(t);
+            return self.catch_up();
+        }
         // Opening springs out; closing retracts on a plain ease-out.
         let opening = self.openness.borrow().target() > 0.0;
         let reveal = if opening { SPATIAL.apply(t) } else { 1.0 - Easing::OutCubic.apply(1.0 - t) };
         let curtain = &self.curtain;
         curtain.set_opacity((reveal / 0.25).clamp(0.0, 1.0));
-        self.card.set_margin_top(self.top.get().round() as i32);
+        self.show_grip(((reveal - 0.5) / 0.5).clamp(0.0, 1.0));
+        self.place();
         if t >= 1.0 {
             curtain.set_max_content_height(-1);
         } else {
@@ -297,14 +349,23 @@ impl Popout {
         }
         if t <= 0.0 && !self.open.get() {
             self.window.set_visible(false);
+            self.catch_up();
+        }
+    }
+
+    /// Once closed, takes the monitor chosen while it was open.
+    fn catch_up(&self) {
+        if self.float.is_some() && !self.window.is_visible() {
+            *self.monitor.borrow_mut() = self.next_monitor.borrow().clone();
         }
     }
 }
 
 /// The card's surface, joined to the bar: square where it meets the bar's
 /// edge line `seam` down, flaring into it, rounded at the bottom, and edged
-/// like the frame on every side but the top.
-fn body(seam: Rc<Cell<f64>>) -> gtk::DrawingArea {
+/// like the frame on every side but the top. As `freed` goes to 1 it comes
+/// away: the flares draw in, then the top corners round like the bottom ones.
+fn body(seam: Rc<Cell<f64>>, freed: Rc<Cell<f64>>) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::new();
     area.set_draw_func(move |_, cr, w, h| {
         use std::f64::consts::PI;
@@ -318,24 +379,40 @@ fn body(seam: Rc<Cell<f64>>) -> gtk::DrawingArea {
         let depth = (h - y0).max(0.0);
         // Both shrink while the card is barely open.
         let full = flare();
-        let flare = full.min(depth / 2.0);
-        let r = config::get().launcher_radius.min(depth / 2.0).min((w - 2.0 * full) / 2.0).max(0.0);
+        let free = freed.get();
+        let flare = full.min(depth / 2.0) * (1.0 - free / 0.4).max(0.0);
+        let r =config::get().launcher_radius.min(depth / 2.0).min((w - 2.0 * full) / 2.0).max(0.0);
+        let top_r = r * ((free - 0.4) / 0.6).max(0.0);
         let (left, right) = (full, w - full);
         // Arcs join on from the current point, if there is one.
         let outline = |cr: &gtk::cairo::Context| {
-            cr.arc_negative(right + flare, y0 + flare, flare, -PI / 2.0, PI);
+            if flare > 0.0 {
+                cr.arc_negative(right + flare, y0 + flare, flare, -PI / 2.0, PI);
+            } else {
+                cr.arc(right - top_r, y0 + top_r, top_r, -PI / 2.0, 0.0);
+            }
             cr.arc(right - r, h - r, r, 0.0, PI / 2.0);
             cr.arc(left + r, h - r, r, PI / 2.0, PI);
-            cr.arc_negative(left - flare, y0 + flare, flare, 0.0, -PI / 2.0);
+            if flare > 0.0 {
+                cr.arc_negative(left - flare, y0 + flare, flare, 0.0, -PI / 2.0);
+            } else {
+                cr.arc(left + top_r, y0 + top_r, top_r, PI, 3.0 * PI / 2.0);
+            }
         };
-        cr.move_to(left - flare, 0.0);
-        cr.line_to(right + flare, 0.0);
+        // On the bar it reaches up over the bar's edge line.
+        if free <= 0.0 {
+            cr.move_to(left - flare, 0.0);
+            cr.line_to(right + flare, 0.0);
+        }
         outline(cr);
         cr.close_path();
         theme::set_source(cr, palette.base);
         let _ = cr.fill();
         cr.new_path();
         outline(cr);
+        if free > 0.0 {
+            cr.close_path();
+        }
         cr.set_line_width(border);
         theme::set_source(cr, palette.edge);
         let _ = cr.stroke();

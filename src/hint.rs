@@ -78,6 +78,12 @@ pub fn float_below(widget: &impl IsA<gtk::Widget>, layer: &gtk::Fixed, s: f64, m
     float(widget, move |_| layer.upgrade(), s, None, move || Some(make()));
 }
 
+/// [`float_below`], when `make` has something to show.
+pub fn float_if(widget: &impl IsA<gtk::Widget>, layer: &gtk::Fixed, make: impl Fn() -> Option<gtk::Overlay> + 'static) {
+    let layer = layer.downgrade();
+    float(widget, move |_| layer.upgrade(), 1.0, None, make);
+}
+
 /// Shows an ellipsized `label`'s whole text below it while the pointer is
 /// over it, when the ellipsis has cut it short; on the window's hint layer,
 /// as [`float_label`]. Text too long for a pill, or for a narrow window such

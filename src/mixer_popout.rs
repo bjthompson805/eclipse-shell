@@ -42,13 +42,20 @@ impl MixerPopout {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
         // A first reading for the first open to show.
         glib::spawn_future_local(audio::read());
-        Rc::new(Self {
-            popout: Popout::new(app, NAMESPACE),
+        let mixer = Rc::new(Self {
+            popout: Popout::undockable(app, NAMESPACE),
             picking: Cell::new(None),
             graph: RefCell::default(),
             shape: RefCell::default(),
             faders: RefCell::default(),
-        })
+        });
+        let weak = Rc::downgrade(&mixer);
+        theme::on_palette_change(move || {
+            if let Some(m) = weak.upgrade().filter(|m| m.popout.is_open()) {
+                m.rebuild();
+            }
+        });
+        mixer
     }
 
     pub fn set_monitor(&self, monitor: Option<gdk::Monitor>) {

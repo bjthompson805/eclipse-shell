@@ -48,7 +48,7 @@ pub struct TrafficPopout {
 impl TrafficPopout {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
         let popout = Rc::new(Self {
-            popout: Popout::new(app, NAMESPACE),
+            popout: Popout::undockable(app, NAMESPACE),
             iface: RefCell::default(),
             network: RefCell::default(),
             live: RefCell::default(),
@@ -58,6 +58,12 @@ impl TrafficPopout {
         traffic::on_change(move || {
             if let Some(p) = weak.upgrade().filter(|p| p.popout.is_open()) {
                 p.update();
+            }
+        });
+        let weak = Rc::downgrade(&popout);
+        theme::on_palette_change(move || {
+            if let Some(p) = weak.upgrade().filter(|p| p.popout.is_open()) {
+                p.rebuild(&traffic::current());
             }
         });
         popout

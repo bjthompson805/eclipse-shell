@@ -25,7 +25,7 @@ pub struct ResourcesPopout {
 
 impl ResourcesPopout {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
-        let resources = Rc::new(Self { popout: Popout::new(app, NAMESPACE) });
+        let resources = Rc::new(Self { popout: Popout::undockable(app, NAMESPACE) });
         sysstats::on_change({
             let resources = Rc::downgrade(&resources);
             move || {
