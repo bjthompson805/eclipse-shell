@@ -10,6 +10,7 @@ use gtk::{gdk, gio, glib};
 use gtk4 as gtk;
 
 use crate::config::state_dir;
+use crate::launcher::launches;
 use crate::launcher::results::{Entry, Icon};
 
 /// Launches lose half their weight every this many days.
@@ -48,42 +49,61 @@ fn record(id: &str) {
     let _ = std::fs::write(file, serde_json::to_string(&table).unwrap_or_default());
 }
 
-fn id(app: &gio::AppInfo) -> String {
+pub fn id(app: &gio::AppInfo) -> String {
     app.id().map(String::from).unwrap_or_else(|| app.display_name().to_string())
 }
 
+/// Launches `app`, tracked unless it runs in a terminal, and says so if it
+/// can't.
 pub fn launch(app: &gio::AppInfo) {
     record(&id(app));
-    if crate::config::get().launch_on_origin_workspace && launch_here(app) {
-        return;
-    }
-    let context = gdk::Display::default().map(|d| d.app_launch_context());
-    if let Err(err) = app.launch(&[], context.as_ref()) {
-        eprintln!("eclipse-shell: launching {} failed: {err}", app.display_name());
+    let name = app.display_name();
+    // An icon with several names prints as a serialized list, not a name.
+    let icon = app.icon().and_then(|i| IconExt::to_string(&i)).filter(|i| !i.starts_with('.')).map_or_else(|| "dialog-error".to_owned(), String::from);
+    let started = match command(app) {
+        Some(cmd) => launches::start(&id(app), &name, &icon, &cmd, |cmd| run(&name, cmd)),
+        // gio finds the terminal, which shows what goes wrong inside it.
+        None => app.launch(&[], context().as_ref()).map_err(|err| err.to_string()),
+    };
+    if let Err(err) = started {
+        launches::report(&name, &icon, &err);
     }
 }
 
-/// Launches through Hyprland onto the workspace focused now, so an app slow
-/// to start still opens where it was asked for. False when it can't, for
-/// terminal apps (they need gio's terminal lookup) or outside Hyprland.
-fn launch_here(app: &gio::AppInfo) -> bool {
-    let Some(desktop) = app.downcast_ref::<gio_unix::DesktopAppInfo>() else { return false };
+fn context() -> Option<gdk::AppLaunchContext> {
+    gdk::Display::default().map(|d| d.app_launch_context())
+}
+
+/// The shell command that runs `app`; None for a terminal app.
+fn command(app: &gio::AppInfo) -> Option<String> {
+    let desktop = app.downcast_ref::<gio_unix::DesktopAppInfo>()?;
     if desktop.boolean("Terminal") {
-        return false;
+        return None;
     }
-    let Some(exec) = desktop.string("Exec") else { return false };
-    let Some(workspace) = crate::hyprland::active_workspace() else { return false };
-    let mut cmd = strip_field_codes(&exec);
-    if let Some(dir) = desktop.string("Path").filter(|d| !d.is_empty()) {
-        cmd = format!("cd '{}' && {cmd}", dir.replace('\'', "'\\''"));
-    }
-    match crate::hyprland::exec_on(&cmd, workspace) {
-        Ok(()) => true,
-        Err(err) => {
-            eprintln!("eclipse-shell: launching {} on workspace {workspace} failed: {err}", app.display_name());
-            false
+    let cmd = strip_field_codes(&desktop.string("Exec")?);
+    Some(match desktop.string("Path").filter(|d| !d.is_empty()) {
+        Some(dir) => format!("cd {} && {cmd}", launches::quote(&dir)),
+        None => cmd,
+    })
+}
+
+/// Runs a shell command through Hyprland, onto the workspace focused now, so
+/// an app slow to start still opens where it was asked for. When that's off,
+/// or Hyprland can't, gio runs it.
+fn run(name: &str, cmd: &str) -> Result<(), String> {
+    if crate::config::get().launch_on_origin_workspace {
+        if let Some(workspace) = crate::hyprland::active_workspace() {
+            match crate::hyprland::exec_on(cmd, workspace) {
+                Ok(()) => return Ok(()),
+                Err(err) => eprintln!("eclipse-shell: launching {name} on workspace {workspace} failed: {err}"),
+            }
         }
     }
+    // gio reads the line as an Exec key, where % starts a field code.
+    let line = format!("/bin/sh -c {}", launches::quote(cmd).replace('%', "%%"));
+    gio::AppInfo::create_from_commandline(line, Some(name), gio::AppInfoCreateFlags::SUPPORTS_STARTUP_NOTIFICATION)
+        .and_then(|app| app.launch(&[], context().as_ref()))
+        .map_err(|err| err.to_string())
 }
 
 /// An Exec line with no files or URLs to pass: the % field codes go, and %%
@@ -134,6 +154,7 @@ fn entry(app: &gio::AppInfo, title: String, matched: Vec<(usize, usize)>) -> Ent
         title,
         matched,
         verb: "Launch",
+        app: Some(id(app)),
         action: Rc::new(move || launch(&launched)),
     }
 }

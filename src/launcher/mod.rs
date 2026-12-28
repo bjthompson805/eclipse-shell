@@ -12,6 +12,7 @@ mod dashboard;
 mod extras;
 mod grid;
 mod help;
+mod launches;
 mod providers;
 mod results;
 
@@ -29,7 +30,7 @@ use crate::hyprland;
 use crate::mark;
 use crate::overlay;
 use crate::theme::{self, TextStyle, CHIP_FILL, CREAM, FAINT, HAIR, ICON_DIM, SCRIM};
-use results::ResultList;
+use results::{Entry, Icon, ResultList};
 
 const NAMESPACE: &str = "eclipse-shell-launcher";
 const OPEN_MS: f64 = 240.0;
@@ -72,6 +73,9 @@ pub struct Launcher {
     /// the dashboard.
     showing_grid: Cell<bool>,
     showing_help: Cell<bool>,
+    /// The id of the app whose logs are listed over everything else (Ctrl+K),
+    /// and the row they were asked for on.
+    showing_logs: RefCell<Option<(String, usize)>>,
     /// Screen size, from the scrim's allocation.
     screen: Cell<(f64, f64)>,
     /// Card's top-left on screen.
@@ -116,6 +120,7 @@ impl Launcher {
             tab_count: Cell::new(0),
             showing_grid: Cell::new(false),
             showing_help: Cell::new(false),
+            showing_logs: RefCell::default(),
             screen: Cell::new((0.0, 0.0)),
             origin: Cell::new((0.0, 0.0)),
             openness: Tween::closed(OPEN_MS, MORPH),
@@ -144,7 +149,29 @@ impl Launcher {
             }
         });
         launcher.connect_input();
+        launches::watch();
+        launches::on_change({
+            let launcher = Rc::downgrade(&launcher);
+            move || {
+                if let Some(l) = launcher.upgrade().filter(|l| l.open.get()) {
+                    let at = l.selected();
+                    l.refresh();
+                    l.select(at);
+                }
+            }
+        });
         launcher
+    }
+
+    fn selected(&self) -> usize {
+        self.card.borrow().as_ref().map_or(0, |c| c.list.selected())
+    }
+
+    /// Selects a row of a list just filled, or the last if there are fewer.
+    fn select(&self, row: usize) {
+        if let Some(card) = self.card.borrow().as_ref() {
+            card.list.step(row as isize);
+        }
     }
 
     /// Which monitor to open on next; the bar keeps this pointed at the
@@ -173,6 +200,8 @@ impl Launcher {
         self.tab.set(0);
         self.showing_grid.set(false);
         self.showing_help.set(false);
+        self.showing_logs.take();
+        launches::check();
         if let Some(card) = self.card.borrow().as_ref() {
             extras::fill_bubbles(&card.bubbles, card.s);
         }
@@ -270,10 +299,11 @@ impl Launcher {
             let card = self.card.borrow();
             let Some(card) = card.as_ref() else { return };
             let query = card.query.text();
-            let resting = query.is_empty();
+            let logs = self.showing_logs.borrow().as_ref().map(|(app, _)| launches::logs(app));
+            let resting = query.is_empty() && logs.is_none();
             let grid = resting && self.showing_grid.get();
             let help = resting && !grid && self.showing_help.get();
-            card.placeholder.set_visible(resting);
+            card.placeholder.set_visible(query.is_empty());
             card.dashboard.set_visible(resting && !grid && !help);
             card.now_playing.set_visible(resting && !grid && !help);
             card.grid.widget.set_visible(grid);
@@ -281,6 +311,8 @@ impl Launcher {
 
             let routed = if resting {
                 None
+            } else if let Some(logs) = logs {
+                Some(providers::Routed { section: "LOGS", entries: logs.into_iter().map(log_entry).collect(), tabs: None, empty: "No logs left" })
             } else {
                 let weak = Rc::downgrade(self);
                 let notify: Rc<dyn Fn()> = Rc::new(move || {
@@ -358,8 +390,29 @@ impl Launcher {
         }
     }
 
+    /// Lists the logs of the selected app, if it has any: those of its
+    /// launches that are running or failed.
+    fn show_logs(self: &Rc<Self>) {
+        let picked = self.card.borrow().as_ref().and_then(|c| {
+            if c.grid.widget.is_visible() { c.grid.selected_app() } else { c.list.selected_app() }
+        });
+        let Some(app) = picked.filter(|app| !launches::logs(app).is_empty()) else { return };
+        *self.showing_logs.borrow_mut() = Some((app, self.selected()));
+        self.refresh();
+    }
+
+    /// Back from the logs to the row they were asked for on; false if they
+    /// weren't showing.
+    fn leave_logs(self: &Rc<Self>) -> bool {
+        let Some((_, row)) = self.showing_logs.take() else { return false };
+        self.refresh();
+        self.select(row);
+        true
+    }
+
     /// Shows or hides the all-apps grid.
     fn toggle_grid(self: &Rc<Self>) {
+        self.showing_logs.take();
         let on = !self.showing_grid.get();
         self.showing_grid.set(on);
         self.showing_help.set(false);
@@ -375,6 +428,7 @@ impl Launcher {
     }
 
     fn toggle_help(self: &Rc<Self>) {
+        self.showing_logs.take();
         let on = !self.showing_help.get();
         self.showing_help.set(on);
         self.showing_grid.set(false);
@@ -415,6 +469,17 @@ impl Launcher {
                     launcher.toggle_help();
                     return glib::Propagation::Stop;
                 }
+                if key == gdk::Key::k && modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
+                    if !launcher.leave_logs() {
+                        launcher.show_logs();
+                    }
+                    return glib::Propagation::Stop;
+                }
+                if key == gdk::Key::Escape && launcher.leave_logs() {
+                    return glib::Propagation::Stop;
+                }
+                // The logs cover the grid and help.
+                let empty = empty && launcher.showing_logs.borrow().is_none();
                 // The grid or help, while showing: Esc goes back to the dashboard.
                 if empty && launcher.showing_grid.get() {
                     match key {
@@ -583,6 +648,7 @@ impl Launcher {
             let launcher = Rc::downgrade(self);
             move |_| {
                 if let Some(launcher) = launcher.upgrade() {
+                    launcher.showing_logs.take();
                     launcher.refresh();
                 }
             }
@@ -600,6 +666,18 @@ impl Launcher {
             }
         });
         *self.card.borrow_mut() = Some(Card { s, width, background, column, query, placeholder, counter, dashboard, now_playing, tabs, list, empty, grid, help, bubbles });
+    }
+}
+
+fn log_entry(log: launches::Log) -> Entry {
+    Entry {
+        icon: Icon::Glyph("description"),
+        title: log.title,
+        subtitle: log.last,
+        matched: Vec::new(),
+        verb: "View log",
+        app: None,
+        action: Rc::new(move || launches::view(&log.path)),
     }
 }
 

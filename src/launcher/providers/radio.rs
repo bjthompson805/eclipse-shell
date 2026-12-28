@@ -77,7 +77,7 @@ pub fn search(query: &str) -> Vec<Entry> {
     if let Some(id) = &playing {
         if query.is_empty() || "stop".starts_with(&query) {
             let name = STATIONS.iter().find(|s| s.0 == id).map_or("the radio", |s| s.1);
-            out.push(Entry { icon: Icon::Glyph("stop_circle"), title: format!("Stop {name}"), subtitle: "On air".into(), matched: Vec::new(), verb: "Stop", action: Rc::new(stop) });
+            out.push(Entry { icon: Icon::Glyph("stop_circle"), title: format!("Stop {name}"), subtitle: "On air".into(), matched: Vec::new(), verb: "Stop", app: None, action: Rc::new(stop) });
         }
     }
     for &(id, name, url) in STATIONS {
@@ -94,6 +94,7 @@ pub fn search(query: &str) -> Vec<Entry> {
             subtitle: if youtube { "Live radio · YouTube stream, a few seconds to start".into() } else { "Live radio".into() },
             matched: Vec::new(),
             verb: "Play",
+            app: None,
             action: Rc::new(move || start(id, name, url)),
         });
     }

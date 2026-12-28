@@ -7,6 +7,7 @@
 //! the server not asking for it; tags are dropped and entities decoded.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gtk::glib::prelude::*;
@@ -108,6 +109,8 @@ thread_local! {
     static NEXT_ID: Cell<u32> = const { Cell::new(1) };
     static DND: Cell<bool> = const { Cell::new(false) };
     static LISTENERS: RefCell<Vec<Rc<dyn Fn(Change)>>> = RefCell::default();
+    /// What the shell's own notifications do when acted on, by id.
+    static OWN_ACTIONS: RefCell<HashMap<u32, Rc<dyn Fn()>>> = RefCell::default();
 }
 
 pub fn on_change(f: impl Fn(Change) + 'static) {
@@ -177,6 +180,9 @@ pub fn expired(id: u32) {
 /// Runs one of its actions, then dismisses it unless it's resident.
 pub fn invoke(id: u32, key: &str) {
     let Some(n) = get(id) else { return };
+    if run_own(id) {
+        return;
+    }
     emit("ActionInvoked", (id, key).to_variant());
     if !n.resident {
         close(id, Reason::Dismissed);
@@ -187,6 +193,9 @@ pub fn invoke(id: u32, key: &str) {
 /// app's window brought forward, then it's dismissed.
 pub fn activate(id: u32) {
     let Some(n) = get(id) else { return };
+    if run_own(id) {
+        return;
+    }
     if n.has_default() {
         emit("ActionInvoked", (id, "default").to_variant());
     }
@@ -194,6 +203,15 @@ pub fn activate(id: u32) {
     if !n.resident || !n.has_default() {
         close(id, Reason::Dismissed);
     }
+}
+
+/// Runs what [`post_with_action`] was given for `id` and dismisses it; false
+/// if it's not one of those.
+fn run_own(id: u32) -> bool {
+    let Some(f) = OWN_ACTIONS.with(|a| a.borrow().get(&id).cloned()) else { return false };
+    close(id, Reason::Dismissed);
+    f();
+    true
 }
 
 /// Focuses a window of the app that sent `n`, if one is open.
@@ -222,6 +240,7 @@ fn close(id: u32, reason: Reason) {
         l.len() != before
     });
     if removed {
+        OWN_ACTIONS.with(|a| a.borrow_mut().remove(&id));
         emit("NotificationClosed", (id, reason as u32).to_variant());
         changed(Change::Removed(id));
     }
@@ -276,6 +295,19 @@ pub fn start() {
 /// Posts a notification from the shell itself, replacing `replaces` if it's
 /// still around; returns its id.
 pub fn post(replaces: u32, summary: &str, body: &str, icon: &str, urgency: Urgency) -> u32 {
+    send(replaces, summary, body, icon, urgency, Vec::new())
+}
+
+/// [`post`], with a button named `label`. It runs `f`, as does a click on the
+/// notification.
+pub fn post_with_action(summary: &str, body: &str, icon: &str, urgency: Urgency, label: &str, f: impl Fn() + 'static) -> u32 {
+    let actions = ["default", "", "open", label].map(String::from).to_vec();
+    let id = send(0, summary, body, icon, urgency, actions);
+    OWN_ACTIONS.with(|a| a.borrow_mut().insert(id, Rc::new(f)));
+    id
+}
+
+fn send(replaces: u32, summary: &str, body: &str, icon: &str, urgency: Urgency, actions: Vec<String>) -> u32 {
     let level: u8 = match urgency {
         Urgency::Low => 0,
         Urgency::Normal => 1,
@@ -283,8 +315,8 @@ pub fn post(replaces: u32, summary: &str, body: &str, icon: &str, urgency: Urgen
     };
     // A map, not a VariantDict's end(): a Variant in a tuple boxes as "v",
     // where notify wants "a{sv}".
-    let hints = std::collections::HashMap::from([("urgency".to_owned(), level.to_variant())]);
-    let params = ("eclipse-shell", replaces, icon, summary, body, Vec::<String>::new(), hints, -1i32).to_variant();
+    let hints = HashMap::from([("urgency".to_owned(), level.to_variant())]);
+    let params = ("eclipse-shell", replaces, icon, summary, body, actions, hints, -1i32).to_variant();
     notify(&params)
 }
 

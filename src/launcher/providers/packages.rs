@@ -78,6 +78,7 @@ fn entry(p: Package) -> Entry {
         subtitle: if p.installed { format!("Installed · {}", p.comment) } else { p.comment },
         matched: Vec::new(),
         verb,
+        app: None,
         action: Rc::new(move || {
             forget();
             let command = format!("{} pkg {} {name}; echo; printf 'Press Enter to close. '; read _", root(), if installed { "remove" } else { "install" });

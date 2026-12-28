@@ -72,6 +72,7 @@ fn entry(action: &'static Action, matched: Vec<(usize, usize)>) -> Entry {
         subtitle: action.tab.to_owned(),
         matched,
         verb: "Run",
+        app: None,
         action: Rc::new(move || match action.run {
             Run::Shell(args) => shell(args),
             Run::Sh(line) => crate::audio::spawn(&["sh", "-c", line]),

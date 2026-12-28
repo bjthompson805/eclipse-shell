@@ -74,6 +74,7 @@ pub fn search_entry(text: &str) -> Option<Entry> {
         subtitle: url.clone(),
         matched: Vec::new(),
         verb: "Open",
+        app: None,
         action: Rc::new(move || open(&url)),
     })
 }
@@ -90,6 +91,7 @@ pub fn search(text: &str, notify: &Rc<dyn Fn()>) -> Vec<Entry> {
                 subtitle: format!("Search {site}: ?!{bang} your words"),
                 matched: Vec::new(),
                 verb: "",
+                app: None,
                 action: Rc::new(|| {}),
             });
         }
@@ -105,6 +107,7 @@ pub fn search(text: &str, notify: &Rc<dyn Fn()>) -> Vec<Entry> {
                 subtitle: format!("{} · DuckDuckGo instant answer", answer.source),
                 matched: Vec::new(),
                 verb: "Open",
+                app: None,
                 action: Rc::new(move || open(&url)),
             });
         }

@@ -9,7 +9,9 @@ use gtk::prelude::*;
 use gtk::{gio, pango};
 use gtk4 as gtk;
 
-use crate::theme::{self, TextStyle, BRIGHT, CHIP_EDGE, CHIP_FILL, CREAM, ROW_HOVER};
+use super::launches;
+use super::providers::apps;
+use crate::theme::{self, TextStyle, BRIGHT, CHIP_EDGE, CHIP_FILL, CREAM, FAINT, ROW_HOVER};
 
 pub const COLUMNS: usize = 6;
 const VISIBLE_ROWS: f64 = 4.0;
@@ -110,6 +112,14 @@ impl Grid {
         column.append(&name);
         let tile = gtk::Overlay::new();
         tile.set_child(Some(&back));
+        let launched = launches::count(&apps::id(app));
+        if launched > 0 {
+            let label = TextStyle::new(8.0 * s, pango::Weight::Normal, FAINT).label(&format!("{launched} launched"));
+            label.set_valign(gtk::Align::Start);
+            label.set_margin_top(px(2.0));
+            tile.add_overlay(&label);
+        }
+        // Last, where redraw looks for the name.
         tile.add_overlay(&column);
         tile.set_cursor_from_name(Some("pointer"));
         let grid = Rc::downgrade(self);
@@ -163,6 +173,11 @@ impl Grid {
         } else if bottom > adj.value() + adj.page_size() {
             adj.set_value(bottom - adj.page_size());
         }
+    }
+
+    /// The selected app's id.
+    pub fn selected_app(&self) -> Option<String> {
+        self.apps.borrow().get(self.selected.get()).map(apps::id)
     }
 
     pub fn activate_selected(&self) {

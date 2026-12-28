@@ -134,6 +134,7 @@ fn entry(kind: Kind, path: PathBuf) -> Entry {
         subtitle: place,
         matched: Vec::new(),
         verb: "Open",
+        app: None,
         action: Rc::new(move || open(&path)),
     }
 }

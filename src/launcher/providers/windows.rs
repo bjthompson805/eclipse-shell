@@ -52,6 +52,7 @@ pub fn search(windows: &[Window], query: &str) -> Vec<Entry> {
                 title,
                 subtitle: format!("Window · workspace {}", w.workspace),
                 verb: "Switch",
+                app: None,
                 action: Rc::new(move || hyprland::focus_window(&address)),
             }
         })

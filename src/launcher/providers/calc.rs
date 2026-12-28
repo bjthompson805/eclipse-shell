@@ -42,6 +42,7 @@ pub fn entry(expression: &str) -> Option<Entry> {
         subtitle: format!("{} · Enter copies", expression.trim()),
         matched: Vec::new(),
         verb: "Copy",
+        app: None,
         action: Rc::new(move || crate::audio::spawn(&["wl-copy", &copied])),
     })
 }

@@ -20,6 +20,7 @@ const MODES: &[(&str, &str, &str)] = &[
 const KEYS: &[(&str, &str)] = &[
     ("↑ ↓  Tab", "move the selection"),
     ("Enter", "run the selected row"),
+    ("Ctrl+K", "the selected app's logs"),
     ("Ctrl+A", "all apps"),
     ("F1", "this help"),
     ("Esc", "close"),

@@ -10,6 +10,7 @@ use gtk::prelude::*;
 use gtk::{gio, pango};
 use gtk4 as gtk;
 
+use super::launches;
 use crate::theme::{self, TextStyle, BRIGHT, CHIP_EDGE, CHIP_FILL, CREAM, DIM, FAINT, HAIR, ICON_DIM, ROW_HOVER};
 
 pub const VISIBLE_ROWS: usize = 8;
@@ -30,6 +31,8 @@ pub struct Entry {
     pub matched: Vec<(usize, usize)>,
     /// The word shown on the selected row: "Launch", "Copy", "Open"...
     pub verb: &'static str,
+    /// The id of the app it launches, for its running count and its logs.
+    pub app: Option<String>,
     pub action: Rc<dyn Fn()>,
 }
 
@@ -40,6 +43,8 @@ struct Row {
     glyph: gtk::Label,
     title: gtk::Label,
     subtitle: gtk::Label,
+    /// "(2 launched)", while any are running.
+    launched: gtk::Label,
     verb: gtk::Label,
 }
 
@@ -124,6 +129,16 @@ impl ResultList {
             self.offset.set(selected + 1 - VISIBLE_ROWS);
         }
         self.render();
+    }
+
+    /// The selected row, counted from the first.
+    pub fn selected(&self) -> usize {
+        self.selected.get()
+    }
+
+    /// The id of the app the selected row launches, if it does.
+    pub fn selected_app(&self) -> Option<String> {
+        self.entries.borrow().get(self.selected.get())?.app.clone()
     }
 
     pub fn activate_selected(&self) {
@@ -232,6 +247,9 @@ impl ResultList {
             row.subtitle.set_text(&entry.subtitle);
             row.subtitle.set_visible(!entry.subtitle.is_empty());
             TextStyle::new(10.0 * s, pango::Weight::Normal, if selected { DIM } else { FAINT }).apply(&row.subtitle);
+            let launched = entry.app.as_deref().map_or(0, launches::count);
+            row.launched.set_text(&format!("({launched} launched)"));
+            row.launched.set_visible(launched > 0);
             row.verb.set_text(entry.verb);
             row.verb.set_visible(selected);
             row.background.queue_draw();
@@ -267,20 +285,24 @@ impl Row {
             .build();
         text.append(&title);
         text.append(&subtitle);
+        let launched = TextStyle::new(9.0 * s, pango::Weight::Normal, FAINT).label("");
+        launched.set_valign(gtk::Align::Center);
         let verb = TextStyle::new(11.0 * s, pango::Weight::Normal, theme::palette().accent_lit).label("Launch");
         verb.set_valign(gtk::Align::Center);
+        verb.set_margin_start((6.0 * s).round() as i32);
 
         let content = gtk::Box::builder().margin_start(pad).margin_end(pad).build();
         content.append(&icon);
         content.append(&glyph);
         content.append(&text);
+        content.append(&launched);
         content.append(&verb);
 
         let widget = gtk::Overlay::new();
         widget.set_child(Some(&background));
         widget.add_overlay(&content);
         widget.set_cursor_from_name(Some("pointer"));
-        Self { widget, background, icon, glyph, title, subtitle, verb }
+        Self { widget, background, icon, glyph, title, subtitle, launched, verb }
     }
 }
 
