@@ -240,7 +240,7 @@ set_local() {
 picks_install() {
 	new=
 	for p in $terminal $file_manager; do new="$new $p"; done
-	[ $agent -eq 0 ] || new="$new hyprpolkitagent"
+	[ $agent -eq 0 ] || new="$new polkit-gnome"
 	# Hyprland's portal does screen sharing and shortcuts only. The rest is
 	# GTK's (Hyprland's hyprland-portals.conf names it second): without its
 	# app chooser the portal has no OpenURI, and apps can't open links.
@@ -254,7 +254,7 @@ picks_install() {
 		done
 		pkg info -q "$terminal" 2>/dev/null || terminal=
 		pkg info -q "$file_manager" 2>/dev/null || file_manager=
-		pkg info -q hyprpolkitagent 2>/dev/null || agent=0
+		pkg info -q polkit-gnome 2>/dev/null || agent=0
 	fi
 }
 # The config the picks go in: Hyprland's own on a first install.
@@ -319,7 +319,7 @@ EOF
 		terminal=$picked
 		pick "File manager: opens on Super+E." nautilus nautilus thunar pcmanfm dolphin nemo
 		file_manager=$picked
-		want "Authentication agent: asks for your password when an app needs to do something as root (polkit)." hyprpolkitagent && agent=1
+		want "Authentication agent: asks for your password when an app needs to do something as root (polkit)." polkit-gnome && agent=1
 		want "Desktop portal: lets browsers and other apps share your screen, and sandboxed (Flatpak) and macOS (Darling) apps open links." xdg-desktop-portal-hyprland xdg-desktop-portal-gtk && portal=1
 
 		picks_install
@@ -885,15 +885,24 @@ EOF
 fi
 
 # The authentication agent picked in the setup starts with Hyprland, unless
-# the config starts it already.
-polkit_agent=/usr/local/libexec/hyprpolkitagent
-if [ $agent -eq 1 ] && ! grep -rqs --exclude='*.bak*' --exclude='*.pre-*' hyprpolkitagent "$hypr"; then
+# the config starts one already. Not Hyprland's own, hyprpolkitagent: it finds
+# the session through systemd's logind and polkit's helper only in Linux's
+# directories, so on FreeBSD it exits (and crashes doing so). A config this
+# script gave that one gets the working one.
+polkit_agent=/usr/local/libexec/polkit-gnome-authentication-agent-1
+for f in "$hypr/hyprland.lua" "$hypr/hyprland.conf"; do
+	if grep -qsE '^[[:space:]]*(hl\.exec_cmd\("|exec-once = )/usr/local/libexec/hyprpolkitagent("\))?$' "$f" && pkg_add polkit-gnome; then
+		sed -i '' -E "s,^([[:space:]]*(hl\.exec_cmd\(\"|exec-once = ))/usr/local/libexec/hyprpolkitagent((\"\))?)\$,\1$polkit_agent\3," "$f"
+		say "polkit-gnome is the authentication agent now: hyprpolkitagent does not work on FreeBSD"
+	fi
+done
+if [ $agent -eq 1 ] && ! grep -rqsE --exclude='*.bak*' --exclude='*.pre-*' 'hyprpolkitagent|polkit-gnome-auth' "$hypr"; then
 	if [ -f "$hypr/hyprland.lua" ]; then
 		printf '\n-- the authentication agent (added by eclipse-shell'"'"'s install.sh)\nhl.on("hyprland.start", function()\n    hl.exec_cmd("%s")\nend)\n' "$polkit_agent" >>"$hypr/hyprland.lua"
 	else
 		printf '\n# the authentication agent (added by eclipse-shell'"'"'s install.sh)\nexec-once = %s\n' "$polkit_agent" >>"$hypr/hyprland.conf"
 	fi
-	say "hyprpolkitagent starts with Hyprland"
+	say "the authentication agent (polkit-gnome) starts with Hyprland"
 fi
 
 # ---- restart a running shell -------------------------------------------------
