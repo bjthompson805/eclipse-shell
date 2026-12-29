@@ -105,6 +105,12 @@ if [ $system -eq 1 ]; then
 	# shellcheck disable=SC2086
 	pkg_add $packages
 	pkg_eclipse
+	# Setups from before the desktop portal's second half was installed with
+	# it (see picks_install).
+	if pkg info -q xdg-desktop-portal-hyprland 2>/dev/null; then
+		pkg_add xdg-desktop-portal-gtk ||
+			say "could not install xdg-desktop-portal-gtk; apps can't open links through the desktop portal without it"
+	fi
 fi
 
 # ---- desktop setup -----------------------------------------------------------
@@ -207,12 +213,18 @@ pick() {
 		echo "  Type a number from 0 to $i."
 	done
 }
-# Asks whether to install package $2, described by $1; yes unless told no.
+# Asks whether to install the packages after $1, which describes them; yes
+# unless told no.
 want() {
-	cost=$(pkg_cost "$2") || return 1
+	title=$1 costs=
+	shift
+	for p; do
+		cost=$(pkg_cost "$p") || return 1
+		costs="${costs:+$costs and }$p ($cost)"
+	done
 	echo
-	echo "  $1"
-	printf '  Install %s (%s)? [Y/n] ' "$2" "$cost"
+	echo "  $title"
+	printf '  Install %s? [Y/n] ' "$costs"
 	read -r answer || answer=
 	case $answer in [Nn]*) return 1 ;; esac
 }
@@ -229,7 +241,10 @@ picks_install() {
 	new=
 	for p in $terminal $file_manager; do new="$new $p"; done
 	[ $agent -eq 0 ] || new="$new hyprpolkitagent"
-	[ $portal -eq 0 ] || new="$new xdg-desktop-portal-hyprland"
+	# Hyprland's portal does screen sharing and shortcuts only. The rest is
+	# GTK's (Hyprland's hyprland-portals.conf names it second): without its
+	# app chooser the portal has no OpenURI, and apps can't open links.
+	[ $portal -eq 0 ] || new="$new xdg-desktop-portal-hyprland xdg-desktop-portal-gtk"
 	# pkg installs all or nothing, so when that fails, one at a time; one
 	# that won't install is left out, and the install goes on.
 	# shellcheck disable=SC2086
@@ -305,7 +320,7 @@ EOF
 		pick "File manager: opens on Super+E." nautilus nautilus thunar pcmanfm dolphin nemo
 		file_manager=$picked
 		want "Authentication agent: asks for your password when an app needs to do something as root (polkit)." hyprpolkitagent && agent=1
-		want "Desktop portal: lets browsers and other apps share your screen, and sandboxed (Flatpak) apps open files and links." xdg-desktop-portal-hyprland && portal=1
+		want "Desktop portal: lets browsers and other apps share your screen, and sandboxed (Flatpak) and macOS (Darling) apps open links." xdg-desktop-portal-hyprland xdg-desktop-portal-gtk && portal=1
 
 		picks_install
 		picks_config
