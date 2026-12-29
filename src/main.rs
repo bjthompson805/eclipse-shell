@@ -265,6 +265,7 @@ fn start(app: &gtk::Application) -> Option<Surfaces> {
 
     icons::use_desktop_theme();
     theme::watch_palette();
+    theme::style_selection(&display);
     theme::font_settings();
     weather::start();
     tray::start();

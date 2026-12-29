@@ -87,7 +87,7 @@ impl Default for Settings {
             launcher_greeting: true,
             launcher_weather: true,
             weather_location: "Sisters, Oregon".into(),
-            weather_fahrenheit: crate::weather::locale_uses_fahrenheit(),
+            weather_fahrenheit: true,
             clock_24h: false,
             clock_seconds: true,
             mark: String::new(),

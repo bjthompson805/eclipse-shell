@@ -258,6 +258,23 @@ pub fn watch_palette() {
 
 // ---- text -------------------------------------------------------------------
 
+/// Tints selected text with the accent, following the palette. GTK's theme
+/// only colours selections inside its own entries, so in a bare `gtk::Text`
+/// they'd be invisible. Call after `watch_palette`.
+pub fn style_selection(display: &gtk::gdk::Display) {
+    let provider = gtk::CssProvider::new();
+    let load = {
+        let provider = provider.clone();
+        move || {
+            let accent = palette().accent.to_hex();
+            provider.load_from_string(&format!("window.eclipse-shell text > selection {{ background-color: alpha({accent}, 0.45); }}"));
+        }
+    };
+    load();
+    on_palette_change(load);
+    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+}
+
 #[derive(Clone, Copy)]
 pub struct TextStyle {
     pub family: &'static str,
