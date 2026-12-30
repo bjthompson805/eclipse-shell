@@ -65,8 +65,9 @@ hypr="$HOME/.config/hypr"
 
 # ---- packages ----------------------------------------------------------------
 
-# Hyprland itself, and pkgconf, which the build uses to find gtk4.
-packages="hyprland pkgconf gtk4 adwaita-icon-theme gtk4-layer-shell rust curl wallust papirus-icon-theme nerd-fonts-jetbrainsmono pipewire pipewire-spa-oss-ng wireplumber webp-pixbuf-loader awww hyprsunset mpv mpv-mpris yt-dlp dbus consolekit2 polkit bsdisks ffmpeg pulseaudio slurp grim wl-clipboard cliphist"
+# Hyprland itself, and pkgconf, which the build uses to find gtk4. Python runs
+# yt-dlp (below). PipeWire's OSS plugin comes from oss_plugin.
+packages="hyprland pkgconf gtk4 adwaita-icon-theme gtk4-layer-shell rust curl wallust papirus-icon-theme jetbrains-mono nerd-fonts-symbols pipewire wireplumber webp-pixbuf-loader awww hyprsunset mpv mpv-mpris python3 dbus consolekit2 polkit bsdisks ffmpeg pulseaudio slurp grim wl-clipboard cliphist"
 # Install what's missing of these.
 pkg_add() {
 	missing=
@@ -96,15 +97,67 @@ pkg_eclipse() {
 		$as_root pkg install -y -r eclipse $swap
 	fi
 }
+# PipeWire's OSS plugin, which sound goes through. FreeBSD's package of it
+# lists LLVM (1.9 GB) as needed, which only building it does, so this
+# installs the same files as a package of its own, without LLVM. The name
+# differs so that `pkg upgrade` doesn't bring FreeBSD's, and LLVM, back; a
+# newer one comes with the next run. FreeBSD's own is installed when that
+# can't be done, or once it no longer lists LLVM.
+theirs=pipewire-spa-oss-ng
+ours=eclipse-shell-pipewire-oss
+oss_plugin() {
+	llvm=$(pkg rquery -U %dn $theirs 2>/dev/null | grep -E '^llvm[0-9]+$' | sort -u) || :
+	version=$(pkg rquery -U %v $theirs 2>/dev/null | head -1)
+	if [ -n "$version" ] && [ -z "$llvm" ]; then
+		! pkg info -q $ours 2>/dev/null || $as_root pkg delete -qfy $ours
+		pkg_add $theirs
+		return
+	fi
+	if [ -z "$version" ] || [ "$(pkg query %v $ours 2>/dev/null)" != "$version" ]; then
+		tmp=$(mktemp -d "${TMPDIR:-/tmp}/eclipse-shell.XXXXXX")
+		if oss_repack; then
+			say "installing PipeWire's OSS plugin, without LLVM"
+			! pkg info -q $theirs 2>/dev/null || $as_root pkg delete -qfy $theirs
+			! pkg info -q $ours 2>/dev/null || $as_root pkg delete -qfy $ours
+			$as_root pkg add -q "$tmp/out/$ours-$version.pkg" || :
+		fi
+		# pkg fetched into it as root.
+		$as_root rm -rf "$tmp"
+	fi
+	pkg info -q $ours 2>/dev/null || pkg_add $theirs
+}
+# Makes $tmp/out/$ours-$version.pkg from FreeBSD's package, which pkg fetches
+# and checks: its files as they are, its manifest renamed and without LLVM.
+oss_repack() {
+	$as_root pkg fetch -qy -o "$tmp" $theirs || return 1
+	file=$(find "$tmp" -type f -name "$theirs-$version*.pkg" | head -1)
+	[ -n "$file" ] || return 1
+	mkdir "$tmp/root" "$tmp/out" &&
+		tar -xf "$file" -C "$tmp/root" &&
+		sed -E "s/\"llvm[0-9]+\":\{[^}]*\},?//; s/\"name\":\"$theirs\"/\"name\":\"$ours\"/" "$tmp/root/+MANIFEST" >"$tmp/manifest" &&
+		pkg create -q -M "$tmp/manifest" -r "$tmp/root" -o "$tmp/out" &&
+		[ -f "$tmp/out/$ours-$version.pkg" ]
+}
 if [ $system -eq 1 ]; then
-	# Ask for the password once, up front, so a missing tty fails here.
-	if [ "$as_root" = sudo ] && ! sudo -v; then
+	# Ask for the password once, up front, so a missing tty fails here. Only
+	# if a command needs one: `sudo -v` asks unless every rule for the user is
+	# NOPASSWD, even when the one that counts is.
+	if [ "$as_root" = sudo ] && ! sudo -n true 2>/dev/null && ! sudo -v; then
 		echo "install.sh: sudo needs a password; run this from a terminal" >&2
 		exit 1
 	fi
 	# shellcheck disable=SC2086
 	pkg_add $packages
+	oss_plugin
 	pkg_eclipse
+	# What it installed before and has smaller stand-ins for now, where no
+	# package needs it. Not removed for you: a terminal may use the font, and
+	# you may run yt-dlp or build with LLVM.
+	unused=
+	for p in nerd-fonts-jetbrainsmono yt-dlp $llvm; do
+		[ "$(pkg query '%#r' $p 2>/dev/null)" != 0 ] || unused="$unused $p"
+	done
+	[ -z "$unused" ] || say "eclipse-shell no longer uses these; if you don't either: $as_root pkg delete$unused && $as_root pkg autoremove"
 	# Setups from before the desktop portal's second half was installed with
 	# it (see picks_install).
 	if pkg info -q xdg-desktop-portal-hyprland 2>/dev/null; then
@@ -483,6 +536,28 @@ if ! fc-list 'Material Symbols Rounded' family | grep -q .; then
 		'https://raw.githubusercontent.com/google/material-design-icons/master/variablefont/MaterialSymbolsRounded%5BFILL,GRAD,opsz,wght%5D.ttf' ||
 		say "could not fetch Material Symbols Rounded; glyphs will be missing"
 	fc-cache -f "$fonts" >/dev/null 2>&1 || :
+fi
+
+# ---- yt-dlp ------------------------------------------------------------------
+
+# The launcher's YouTube radio stations play through yt-dlp. Its own release
+# is one 3 MB file; FreeBSD's package brings Deno (300 MB), which the stations
+# don't need. The latest one on every run, as YouTube changes break old ones.
+ytdlp="$HOME/.local/share/eclipse-shell/yt-dlp"
+ytdlp_from=https://github.com/yt-dlp/yt-dlp/releases/latest/download
+sum=$(fetch -q -o - "$ytdlp_from/SHA2-256SUMS" 2>/dev/null | awk '$2 == "yt-dlp" { print $1 }') || :
+if [ -z "$sum" ]; then
+	say "could not look for a new yt-dlp"
+elif [ "$(sha256 -q "$ytdlp" 2>/dev/null)" != "$sum" ]; then
+	mkdir -p "$(dirname "$ytdlp")"
+	say "fetching yt-dlp"
+	if fetch -q -o "$ytdlp.new" "$ytdlp_from/yt-dlp" && [ "$(sha256 -q "$ytdlp.new")" = "$sum" ]; then
+		chmod 755 "$ytdlp.new"
+		mv -f "$ytdlp.new" "$ytdlp"
+	else
+		rm -f "$ytdlp.new"
+		say "could not fetch yt-dlp; the YouTube radio stations need it"
+	fi
 fi
 
 # ---- cursor theme ------------------------------------------------------------

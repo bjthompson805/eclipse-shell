@@ -8,6 +8,13 @@ use std::sync::OnceLock;
 use gtk4::glib;
 use serde::{Deserialize, Serialize};
 
+/// The font install.sh brings. Nerd Font glyphs come from its Symbols Nerd
+/// Font, which GTK falls back to.
+pub const FONT: &str = "JetBrains Mono";
+/// The default before: the same letters, in a package 20 times the size. The
+/// hub saves every setting, so settings files name it unasked.
+const OLD_FONT: &str = "JetBrainsMono Nerd Font";
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -101,8 +108,8 @@ impl Default for Settings {
             occupied_workspaces_only: true,
             workspace_icons: true,
             launch_on_origin_workspace: true,
-            font: "JetBrainsMono Nerd Font".into(),
-            mono_font: "JetBrainsMono Nerd Font".into(),
+            font: FONT.into(),
+            mono_font: FONT.into(),
             icon_font: "Material Symbols Rounded".into(),
             icon_theme: "Papirus-Dark".into(),
         }
@@ -122,10 +129,18 @@ pub fn path() -> PathBuf {
 pub fn load() -> Settings {
     std::fs::read_to_string(path())
         .ok()
-        .and_then(|text| {
-            serde_json::from_str(&text).map_err(|err| eprintln!("eclipse-shell: {}: {err}", path().display())).ok()
-        })
+        .and_then(|text| parse(&text).map_err(|err| eprintln!("eclipse-shell: {}: {err}", path().display())).ok())
         .unwrap_or_default()
+}
+
+fn parse(text: &str) -> serde_json::Result<Settings> {
+    let mut settings: Settings = serde_json::from_str(text)?;
+    for font in [&mut settings.font, &mut settings.mono_font] {
+        if font == OLD_FONT {
+            *font = FONT.into();
+        }
+    }
+    Ok(settings)
 }
 
 pub fn save(settings: &Settings) -> std::io::Result<()> {
@@ -154,4 +169,16 @@ pub fn bar_scale(height: i32) -> f64 {
 /// Scale for the launcher, capped so tall monitors don't balloon it.
 pub fn launcher_scale(height: i32) -> f64 {
     (f64::from(height) / 1080.0).min(1.2) * get().font_scale.clamp(0.8, 1.4)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_old_default_font_becomes_the_new_one() {
+        let settings = parse(r#"{ "font": "JetBrainsMono Nerd Font", "mono_font": "Iosevka" }"#).unwrap();
+        assert_eq!(settings.font, FONT);
+        assert_eq!(settings.mono_font, "Iosevka");
+    }
 }

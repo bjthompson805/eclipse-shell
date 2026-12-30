@@ -24,9 +24,9 @@ Early work in progress.
 FreeBSD (Linux probably works too, untested). `install.sh` installs the rest:
 Hyprland (with its default Lua config, when you have none), `gtk4`,
 `gtk4-layer-shell`, Rust, `pkgconf`,
-`curl`, wallust, the Papirus icon theme, JetBrainsMono Nerd Font, PipeWire (with its OSS
-backend) and WirePlumber, D-Bus, ConsoleKit, polkit and bsdisks, plus Material Symbols
-Rounded from Google's repository.
+`curl`, wallust, the Papirus icon theme, JetBrains Mono, Symbols Nerd Font, PipeWire (with
+its OSS backend) and WirePlumber, D-Bus, ConsoleKit, polkit and bsdisks, plus Material
+Symbols Rounded from Google's repository and yt-dlp from its own releases.
 
 ## Install
 

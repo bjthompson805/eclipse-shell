@@ -1,7 +1,8 @@
 //! Radio: "@" lists the stations, the one on air first; Enter tunes in (or
 //! out). One mpv plays it, without video; its MPRIS plugin, when present,
 //! puts it in the bar's now-playing pill. The YouTube stations need yt-dlp,
-//! which mpv calls on its own. What's on air is kept in
+//! which mpv calls: the one install.sh fetched, or else one on the PATH.
+//! What's on air is kept in
 //! ~/.local/state/eclipse-shell/radio.json.
 
 use std::path::PathBuf;
@@ -55,6 +56,10 @@ fn start(id: &'static str, name: &'static str, url: &'static str) {
     command.args(["--no-video", "--really-quiet", "--no-terminal", &format!("--force-media-title={name}"), &format!("--title=LIVE · {name}")]);
     if let Some(plugin) = MPRIS.iter().find(|p| std::path::Path::new(p).is_file()) {
         command.arg(format!("--script={plugin}"));
+    }
+    let ytdlp = gtk4::glib::user_data_dir().join("eclipse-shell").join("yt-dlp");
+    if ytdlp.is_file() {
+        command.arg(format!("--script-opts-append=ytdl_hook-ytdl_path={}", ytdlp.display()));
     }
     let Ok(mut child) = command.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else {
         crate::audio::spawn(&["notify-send", "Radio", "mpv isn't installed (run install.sh)"]);
