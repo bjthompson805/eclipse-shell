@@ -121,7 +121,7 @@ impl WorkspacesPopout {
     fn tile(self: &Rc<Self>, s: f64, id: i32, active: bool, windows: &[&Placed], screen: &Screen, (w, h): (f64, f64)) -> gtk::Box {
         let px = |v: f64| (v * s).round() as i32;
         let hovered = Rc::new(Cell::new(false));
-        let back = gtk::DrawingArea::builder().width_request(w.round() as i32).height_request(h.round() as i32).build();
+        let back = crate::canvas::builder().width_request(w.round() as i32).height_request(h.round() as i32).build();
         back.set_draw_func({
             let (hovered, drop_hot) = (hovered.clone(), self.drop_hot.clone());
             move |_, cr, w, h| {
@@ -183,7 +183,7 @@ impl WorkspacesPopout {
     fn fresh_tile(self: &Rc<Self>, s: f64, id: i32, (w, h): (f64, f64)) -> gtk::Box {
         let px = |v: f64| (v * s).round() as i32;
         let hovered = Rc::new(Cell::new(false));
-        let tile = gtk::DrawingArea::builder().width_request(w.round() as i32).height_request(h.round() as i32).build();
+        let tile = crate::canvas::builder().width_request(w.round() as i32).height_request(h.round() as i32).build();
         tile.set_draw_func({
             let (hovered, drop_hot) = (hovered.clone(), self.drop_hot.clone());
             move |_, cr, w, h| {
@@ -238,7 +238,7 @@ impl WorkspacesPopout {
     /// A window on a map: its app's icon on a card its scaled size. Its
     /// title shows on hover; a click focuses it, a drag carries it.
     fn window_card(self: &Rc<Self>, s: f64, window: &Placed, (w, h): (f64, f64)) -> gtk::Overlay {
-        let back = gtk::DrawingArea::builder().width_request(w.round() as i32).height_request(h.round() as i32).build();
+        let back = crate::canvas::builder().width_request(w.round() as i32).height_request(h.round() as i32).build();
         back.set_draw_func(move |_, cr, w, h| {
             let palette = theme::palette();
             let (w, h) = (f64::from(w), f64::from(h));
@@ -320,7 +320,7 @@ impl WorkspacesPopout {
 /// What follows the pointer while a window is carried: its icon on a card.
 fn ghost(s: f64, class: &str) -> gtk::Overlay {
     let size = (36.0 * s).round() as i32;
-    let back = gtk::DrawingArea::builder().width_request(size).height_request(size).build();
+    let back = crate::canvas::builder().width_request(size).height_request(size).build();
     back.set_draw_func(move |_, cr, w, h| {
         let palette = theme::palette();
         let (w, h) = (f64::from(w), f64::from(h));

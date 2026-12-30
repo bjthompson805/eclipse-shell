@@ -80,11 +80,7 @@ impl Overview {
         let window = overlay::window(app, NAMESPACE, KeyboardMode::Exclusive);
         hyprland::keep(|| hyprland::eval(&format!("hl.layer_rule({{ name = \"{NAMESPACE}-blur\", match = {{ namespace = \"{NAMESPACE}\" }}, blur = true, no_anim = true }})")));
 
-        let backdrop = gtk::DrawingArea::new();
-        backdrop.set_draw_func(|_, cr, _, _| {
-            theme::set_source(cr, theme::palette().base.alpha(0.55));
-            let _ = cr.paint();
-        });
+        let backdrop = crate::canvas::flat(|| theme::palette().base.alpha(0.55));
         let stage = gtk::Fixed::new();
         let hints = hint::layer();
         let layers = gtk::Overlay::new();
@@ -378,7 +374,7 @@ impl Overview {
     #[allow(clippy::too_many_arguments)]
     fn cell(self: &Rc<Self>, s: f64, index: usize, id: i32, fresh: bool, active: bool, windows: &[Placed], screen: &Screen, (w, h): (f64, f64), device: f64) -> Slot {
         let hovered = Rc::new(Cell::new(false));
-        let back = gtk::DrawingArea::builder().width_request(w.round() as i32).height_request(h.round() as i32).build();
+        let back = crate::canvas::builder().width_request(w.round() as i32).height_request(h.round() as i32).build();
         back.set_draw_func({
             let (hovered, selected, drop_hot, wallpaper) = (hovered.clone(), self.selected.clone(), self.drop_hot.clone(), self.wallpaper.clone());
             move |_, cr, w, h| {
@@ -432,7 +428,7 @@ impl Overview {
     /// A window: its live picture, or its icon until one arrives; a close
     /// button on hover; a click focuses it and a drag carries it.
     fn window_tile(self: &Rc<Self>, s: f64, window: &Placed, (w, h): (f64, f64)) -> gtk::Overlay {
-        let area = gtk::DrawingArea::builder().width_request(w.round() as i32).height_request(h.round() as i32).build();
+        let area = crate::canvas::builder().width_request(w.round() as i32).height_request(h.round() as i32).build();
         let hovered = Rc::new(Cell::new(false));
         area.set_draw_func({
             let (pictures, address, hovered) = (self.pictures.clone(), window.address.clone(), hovered.clone());
@@ -680,7 +676,7 @@ fn number_badge(s: f64, id: i32, active: bool) -> gtk::Overlay {
     label.set_margin_end(x);
     label.set_margin_top(y);
     label.set_margin_bottom(y);
-    let back = gtk::DrawingArea::new();
+    let back = crate::canvas::new();
     back.set_draw_func(move |_, cr, w, h| {
         let palette = theme::palette();
         let (w, h) = (f64::from(w), f64::from(h));
@@ -698,7 +694,7 @@ fn number_badge(s: f64, id: i32, active: bool) -> gtk::Overlay {
 /// A round ✕ that reddens on hover.
 fn close_button(s: f64) -> gtk::DrawingArea {
     let size = (20.0 * s).round() as i32;
-    let button = gtk::DrawingArea::builder().width_request(size).height_request(size).build();
+    let button = crate::canvas::builder().width_request(size).height_request(size).build();
     let hovered = Rc::new(Cell::new(false));
     button.set_draw_func({
         let hovered = hovered.clone();
@@ -740,7 +736,7 @@ fn carried(s: f64, picture: Option<cairo::ImageSurface>) -> gtk::DrawingArea {
         }
         None => (48.0 * s, 48.0 * s),
     };
-    let ghost = gtk::DrawingArea::builder().width_request(w.round() as i32).height_request(h.round() as i32).can_target(false).build();
+    let ghost = crate::canvas::builder().width_request(w.round() as i32).height_request(h.round() as i32).can_target(false).build();
     ghost.set_draw_func(move |_, cr, w, h| {
         draw_window(cr, f64::from(w), f64::from(h), s, picture.as_ref(), false);
         theme::rounded_rect(cr, 1.0, 1.0, f64::from(w) - 2.0, f64::from(h) - 2.0, 6.0 * s);

@@ -425,7 +425,7 @@ impl Controls {
             }));
         }
         // The toggles' box, which sets them apart from the apps below.
-        let back = gtk::DrawingArea::new();
+        let back = crate::canvas::new();
         back.set_draw_func(move |_, cr, w, h| {
             let palette = theme::palette();
             theme::rounded_rect(cr, 0.5, 0.5, f64::from(w) - 1.0, f64::from(h) - 1.0, 12.0 * s);
@@ -504,7 +504,7 @@ fn header(s: f64) -> (gtk::Box, gtk::Box) {
 fn tile(s: f64, glyph: &str, name: &str, on: bool, pressed: impl Fn() + 'static) -> gtk::Overlay {
     let px = |v: f64| (v * s).round() as i32;
     let hovered = Rc::new(Cell::new(false));
-    let back = gtk::DrawingArea::new();
+    let back = crate::canvas::new();
     back.set_draw_func({
         let hovered = hovered.clone();
         move |_, cr, w, h| {
@@ -565,7 +565,7 @@ fn expanded_path() -> std::path::PathBuf {
 /// The full-width bar under the toggles that shows the rest, or hides them.
 fn chevron(s: f64, expanded: bool, pressed: impl Fn() + 'static) -> gtk::Overlay {
     let hovered = Rc::new(Cell::new(false));
-    let back = gtk::DrawingArea::builder().content_height((20.0 * s).round() as i32).build();
+    let back = crate::canvas::builder().content_height((20.0 * s).round() as i32).build();
     back.set_draw_func({
         let hovered = hovered.clone();
         move |_, cr, w, h| {
@@ -605,7 +605,7 @@ fn chevron(s: f64, expanded: bool, pressed: impl Fn() + 'static) -> gtk::Overlay
 fn app_tile(s: f64, glyph: &str, name: &str, divider: bool, pressed: impl Fn() + 'static) -> gtk::Overlay {
     let px = |v: f64| (v * s).round() as i32;
     let hovered = Rc::new(Cell::new(false));
-    let square = gtk::DrawingArea::builder().content_width(px(38.0)).content_height(px(38.0)).halign(gtk::Align::Center).build();
+    let square = crate::canvas::builder().content_width(px(38.0)).content_height(px(38.0)).halign(gtk::Align::Center).build();
     square.set_draw_func({
         let hovered = hovered.clone();
         move |_, cr, w, h| {
@@ -633,7 +633,7 @@ fn app_tile(s: f64, glyph: &str, name: &str, divider: bool, pressed: impl Fn() +
     column.set_margin_top(px(2.0));
     column.set_margin_bottom(px(2.0));
     // The hairline between apps.
-    let line = gtk::DrawingArea::builder().content_width(1).content_height(px(22.0)).halign(gtk::Align::Start).valign(gtk::Align::Start).margin_top(px(10.0)).can_target(false).build();
+    let line = crate::canvas::builder().content_width(1).content_height(px(22.0)).halign(gtk::Align::Start).valign(gtk::Align::Start).margin_top(px(10.0)).can_target(false).build();
     line.set_draw_func(|_, cr, w, h| {
         theme::set_source(cr, theme::HAIR);
         cr.rectangle(0.0, 0.0, f64::from(w), f64::from(h));
@@ -668,7 +668,7 @@ fn tab(s: f64, glyph: &str, name: &str, chosen: bool, pressed: impl Fn() + 'stat
     let icon = if chosen { theme::filled_icon_glyph(glyph, 18.0 * s, color) } else { theme::icon_glyph(glyph, 18.0 * s, color) };
     column.append(&icon);
     column.append(&TextStyle::new(8.5 * s, pango::Weight::Semibold, if chosen { CREAM } else { FAINT }).mono().tracking(1.0 * s).label(&name.to_uppercase()));
-    let line = gtk::DrawingArea::builder().content_height(px(2.0)).margin_start(px(14.0)).margin_end(px(14.0)).margin_top(px(3.0)).build();
+    let line = crate::canvas::builder().content_height(px(2.0)).margin_start(px(14.0)).margin_end(px(14.0)).margin_top(px(3.0)).build();
     line.set_draw_func(move |_, cr, w, h| {
         if chosen {
             theme::rounded_rect(cr, 0.0, 0.0, f64::from(w), f64::from(h), f64::from(h) / 2.0);

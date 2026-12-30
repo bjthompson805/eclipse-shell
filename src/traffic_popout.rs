@@ -152,7 +152,7 @@ impl TrafficPopout {
         readouts.append(&up.0);
         column.append(&readouts);
 
-        let graph = gtk::DrawingArea::builder().height_request(px(104.0)).hexpand(true).build();
+        let graph = crate::canvas::builder().height_request(px(104.0)).hexpand(true).build();
         graph.set_draw_func({
             let scale = self.scale.clone();
             move |_, cr, w, h| {

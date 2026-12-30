@@ -265,7 +265,7 @@ impl ResultList {
 impl Row {
     fn new(s: f64) -> Self {
         let pad = (10.0 * s).round() as i32;
-        let background = gtk::DrawingArea::new();
+        let background = crate::canvas::new();
         background.set_size_request(-1, (40.0 * s).round() as i32);
 
         let icon = gtk::Image::builder().pixel_size((22.0 * s).round() as i32).valign(gtk::Align::Center).build();
@@ -317,7 +317,7 @@ fn section_header(s: f64) -> (gtk::Box, gtk::Label) {
     let label = TextStyle::new(9.0 * s, pango::Weight::Normal, FAINT).tracking(1.0).label("APPS");
     label.set_valign(gtk::Align::Center);
     row.append(&label);
-    let rule = gtk::DrawingArea::builder().hexpand(true).build();
+    let rule = crate::canvas::builder().hexpand(true).build();
     rule.set_draw_func(|_, cr, w, h| {
         cr.rectangle(0.0, (f64::from(h) / 2.0).floor(), f64::from(w), 1.0);
         theme::set_source(cr, HAIR);

@@ -113,11 +113,7 @@ impl WallpaperSwitcher {
         let window = overlay::window(app, NAMESPACE, KeyboardMode::Exclusive);
         hyprland::keep(|| hyprland::eval(&format!("hl.layer_rule({{ name = \"{NAMESPACE}-blur\", match = {{ namespace = \"{NAMESPACE}\" }}, blur = true, no_anim = true }})")));
 
-        let scrim = gtk::DrawingArea::new();
-        scrim.set_draw_func(|_, cr, _, _| {
-            theme::set_source(cr, SCRIM);
-            let _ = cr.paint();
-        });
+        let scrim = crate::canvas::flat(|| SCRIM);
         let card_slot = gtk::Box::builder().halign(gtk::Align::Center).valign(gtk::Align::Center).build();
         let layers = gtk::Overlay::new();
         layers.set_child(Some(&scrim));
@@ -406,7 +402,7 @@ impl WallpaperSwitcher {
 
         // The preview, with the name and size over a scrim at its foot.
         let (pw, ph) = self.preview_size();
-        let preview = gtk::DrawingArea::builder().content_width(pw as i32).content_height(ph as i32).build();
+        let preview = crate::canvas::builder().content_width(pw as i32).content_height(ph as i32).build();
         preview.set_draw_func({
             let switcher = Rc::downgrade(self);
             move |_, cr, w, h| {
@@ -560,7 +556,7 @@ impl WallpaperSwitcher {
         }
         let gap = TILE_GAP * s;
         for (i, entry) in self.filtered().into_iter().enumerate() {
-            let tile = gtk::DrawingArea::builder().content_width(((TILE_W + TILE_GAP) * s).round() as i32).content_height((TILE_H * s).round() as i32).build();
+            let tile = crate::canvas::builder().content_width(((TILE_W + TILE_GAP) * s).round() as i32).content_height((TILE_H * s).round() as i32).build();
             let path = entry.path;
             tile.set_draw_func({
                 let switcher = Rc::downgrade(self);
@@ -796,7 +792,7 @@ fn group_colour(group: usize) -> Rgba {
 
 fn swatch(s: f64, group: usize, chosen: bool) -> gtk::DrawingArea {
     let size = (14.0 * s).round() as i32;
-    let area = gtk::DrawingArea::builder().content_width(size).content_height(size).valign(gtk::Align::Center).build();
+    let area = crate::canvas::builder().content_width(size).content_height(size).valign(gtk::Align::Center).build();
     area.set_draw_func(move |_, cr, w, h| {
         let (w, h) = (f64::from(w), f64::from(h));
         chamfer(cr, 1.0, 1.0, w - 2.0, h - 2.0, 4.0 * s);
@@ -892,7 +888,7 @@ fn on_screen_tag(s: f64) -> gtk::Overlay {
     row.set_margin_end((9.0 * s).round() as i32);
     row.set_margin_top((3.0 * s).round() as i32);
     row.set_margin_bottom((3.0 * s).round() as i32);
-    let dot = gtk::DrawingArea::builder().content_width((7.0 * s).round() as i32).content_height((7.0 * s).round() as i32).valign(gtk::Align::Center).build();
+    let dot = crate::canvas::builder().content_width((7.0 * s).round() as i32).content_height((7.0 * s).round() as i32).valign(gtk::Align::Center).build();
     dot.set_draw_func(|_, cr, w, h| {
         cr.arc(f64::from(w) / 2.0, f64::from(h) / 2.0, f64::from(w.min(h)) / 2.0, 0.0, 2.0 * PI);
         theme::set_source(cr, theme::palette().accent_lit);
@@ -900,7 +896,7 @@ fn on_screen_tag(s: f64) -> gtk::Overlay {
     });
     row.append(&dot);
     row.append(&TextStyle::new(8.5 * s, pango::Weight::Bold, CREAM).mono().tracking(1.4 * s).label("ON SCREEN"));
-    let back = gtk::DrawingArea::new();
+    let back = crate::canvas::new();
     back.set_draw_func(move |_, cr, w, h| {
         theme::rounded_rect(cr, 0.5, 0.5, f64::from(w) - 1.0, f64::from(h) - 1.0, (f64::from(h) - 1.0) / 2.0);
         cr.set_source_rgba(0.0, 0.0, 0.0, 0.5);

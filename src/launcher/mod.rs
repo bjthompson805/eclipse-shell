@@ -26,6 +26,7 @@ use gtk4 as gtk;
 use gtk4_layer_shell::{KeyboardMode, LayerShell};
 
 use crate::anim::{self, Easing, Tween, MORPH};
+use crate::canvas;
 use crate::config;
 use crate::hyprland;
 use crate::mark;
@@ -96,7 +97,7 @@ impl Launcher {
         // to the focused app after the close animation.
         let window = overlay::window(app, NAMESPACE, KeyboardMode::Exclusive);
 
-        let scrim = gtk::DrawingArea::new();
+        let scrim = canvas::flat(|| SCRIM);
         let stage = gtk::Fixed::new();
         let layers = gtk::Overlay::new();
         layers.set_child(Some(&scrim));
@@ -128,15 +129,6 @@ impl Launcher {
             monitor: RefCell::default(),
         });
 
-        launcher.scrim.set_draw_func({
-            let launcher = Rc::downgrade(&launcher);
-            move |_, cr, _, _| {
-                let Some(launcher) = launcher.upgrade() else { return };
-                let t = Easing::OutCubic.apply(launcher.openness.borrow().value);
-                theme::set_source(cr, SCRIM.alpha(SCRIM.a * t));
-                let _ = cr.paint();
-            }
-        });
         launcher.scrim.connect_resize({
             let launcher = Rc::downgrade(&launcher);
             move |_, w, h| {
@@ -233,7 +225,7 @@ impl Launcher {
         anim::animate_to(&self.stage, &self.openness, target, move |_, t| {
             let Some(launcher) = launcher.upgrade() else { return };
             launcher.place();
-            launcher.scrim.queue_draw();
+            launcher.scrim.set_opacity(Easing::OutCubic.apply(t));
             // Fully closed: drop the window and give the blur back.
             if t <= 0.0 && !launcher.open.get() {
                 launcher.window.set_visible(false);
@@ -373,7 +365,7 @@ impl Launcher {
             let label = TextStyle::new(10.0 * s, pango::Weight::Semibold, if on { CREAM } else { FAINT }).tracking(1.0 * s).label(&name.to_uppercase());
             let column = gtk::Box::new(gtk::Orientation::Vertical, (3.0 * s).round() as i32);
             column.append(&label);
-            let line = gtk::DrawingArea::builder().content_height((2.0 * s).round() as i32).build();
+            let line = canvas::builder().content_height((2.0 * s).round() as i32).build();
             line.set_draw_func(move |_, cr, w, h| {
                 if on {
                     theme::rounded_rect(cr, 0.0, 0.0, f64::from(w), f64::from(h), f64::from(h) / 2.0);
@@ -553,7 +545,7 @@ impl Launcher {
         let px = |v: f64| (v * s).round() as i32;
         let width = (560.0 * s).round();
 
-        let background = gtk::DrawingArea::new();
+        let background = canvas::new();
         background.set_draw_func(|_, cr, w, h| {
             let palette = theme::palette();
             theme::squircle(cr, 0.5, 0.5, f64::from(w) - 1.0, f64::from(h) - 1.0, config::get().launcher_radius);
@@ -594,7 +586,7 @@ impl Launcher {
         crate::popout::on_click(&grid_toggle, move || launcher.upgrade().into_iter().for_each(|l| l.toggle_grid()));
         search_row.append(&grid_toggle);
 
-        let divider = gtk::DrawingArea::builder().height_request(1).margin_top(px(6.0)).margin_start(px(16.0)).margin_end(px(16.0)).build();
+        let divider = canvas::builder().height_request(1).margin_top(px(6.0)).margin_start(px(16.0)).margin_end(px(16.0)).build();
         divider.set_draw_func(|_, cr, w, h| {
             cr.rectangle(0.0, 0.0, f64::from(w), f64::from(h));
             theme::set_source(cr, HAIR);
@@ -695,7 +687,7 @@ fn resting_height(s: f64) -> f64 {
 
 /// A 30px square button that tints on hover, drawn with `paint`.
 fn square_button(s: f64, paint: impl Fn(&gtk::cairo::Context, f64, f64, bool) + 'static) -> gtk::DrawingArea {
-    let button = gtk::DrawingArea::builder().valign(gtk::Align::Center).build();
+    let button = canvas::builder().valign(gtk::Align::Center).build();
     let size = (30.0 * s).round() as i32;
     button.set_size_request(size, size);
     button.set_cursor_from_name(Some("pointer"));

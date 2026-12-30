@@ -71,7 +71,12 @@ pub fn launch(app: &gio::AppInfo) {
 }
 
 fn context() -> Option<gdk::AppLaunchContext> {
-    gdk::Display::default().map(|d| d.app_launch_context())
+    let context = gdk::Display::default().map(|d| d.app_launch_context())?;
+    // The shell's own choice, not one for the apps it starts.
+    if crate::chose_renderer() {
+        context.unsetenv("GSK_RENDERER");
+    }
+    Some(context)
 }
 
 /// The shell command that runs `app`; None for a terminal app.

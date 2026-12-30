@@ -87,10 +87,11 @@ impl Popout {
         let namespace = namespace.to_owned();
         hyprland::keep(move || hyprland::eval(&format!("hl.layer_rule({{ name = \"{namespace}-noanim\", match = {{ namespace = \"{namespace}\" }}, no_anim = true }})")));
 
-        let catcher = gtk::DrawingArea::new();
+        let catcher = crate::canvas::new();
         let seam = Rc::new(Cell::new(0.0));
         let card = gtk::Overlay::builder().valign(gtk::Align::Start).build();
-        let body = body(seam.clone(), float.as_ref().map(|f| f.freed.clone()).unwrap_or_default());
+        let (freed, joined) = float.as_ref().map(|f| (f.freed.clone(), f.joined.clone())).unwrap_or_default();
+        let body = body(seam.clone(), freed, joined);
         card.set_child(Some(&body));
         let curtain = curtain();
         curtain.set_margin_start(flare() as i32);
@@ -365,8 +366,9 @@ impl Popout {
 /// edge line `seam` down, flaring into it, rounded at the bottom, and edged
 /// like the frame on every side but the top. As `freed` goes to 1 it comes
 /// away: the flares draw in, then the top corners round like the bottom ones.
-fn body(seam: Rc<Cell<f64>>, freed: Rc<Cell<f64>>) -> gtk::DrawingArea {
-    let area = gtk::DrawingArea::new();
+/// `joined`, it's open to the bar already, on the last of its way back.
+fn body(seam: Rc<Cell<f64>>, freed: Rc<Cell<f64>>, joined: Rc<Cell<bool>>) -> gtk::DrawingArea {
+    let area = crate::canvas::new();
     area.set_draw_func(move |_, cr, w, h| {
         use std::f64::consts::PI;
         let palette = theme::palette();
@@ -380,6 +382,7 @@ fn body(seam: Rc<Cell<f64>>, freed: Rc<Cell<f64>>) -> gtk::DrawingArea {
         // Both shrink while the card is barely open.
         let full = flare();
         let free = freed.get();
+        let on_bar = free <= 0.0 || joined.get();
         let flare = full.min(depth / 2.0) * (1.0 - free / 0.4).max(0.0);
         let r =config::get().launcher_radius.min(depth / 2.0).min((w - 2.0 * full) / 2.0).max(0.0);
         let top_r = r * ((free - 0.4) / 0.6).max(0.0);
@@ -400,7 +403,7 @@ fn body(seam: Rc<Cell<f64>>, freed: Rc<Cell<f64>>) -> gtk::DrawingArea {
             }
         };
         // On the bar it reaches up over the bar's edge line.
-        if free <= 0.0 {
+        if on_bar {
             cr.move_to(left - flare, 0.0);
             cr.line_to(right + flare, 0.0);
         }
@@ -410,7 +413,7 @@ fn body(seam: Rc<Cell<f64>>, freed: Rc<Cell<f64>>) -> gtk::DrawingArea {
         let _ = cr.fill();
         cr.new_path();
         outline(cr);
-        if free > 0.0 {
+        if !on_bar {
             cr.close_path();
         }
         cr.set_line_width(border);
@@ -435,7 +438,7 @@ fn curtain() -> gtk::ScrolledWindow {
 /// A section label: a short accent rule, the mark, and spaced-out caps.
 pub fn eyebrow(s: f64, label: &str) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, (9.0 * s).round() as i32);
-    let rule = gtk::DrawingArea::builder().content_width((20.0 * s).round() as i32).content_height((1.5 * s).ceil() as i32).valign(gtk::Align::Center).build();
+    let rule = crate::canvas::builder().content_width((20.0 * s).round() as i32).content_height((1.5 * s).ceil() as i32).valign(gtk::Align::Center).build();
     rule.set_draw_func(|_, cr, w, h| {
         theme::set_source(cr, theme::palette().accent);
         cr.rectangle(0.0, 0.0, f64::from(w), f64::from(h));
@@ -456,7 +459,7 @@ pub fn card(content: &impl IsA<gtk::Widget>) -> gtk::Overlay {
 
 /// [`card`], washed from its top-left corner with `tint` while it has one.
 pub fn tinted_card(content: &impl IsA<gtk::Widget>, tint: Rc<Cell<Option<theme::Rgba>>>) -> gtk::Overlay {
-    let surface = gtk::DrawingArea::new();
+    let surface = crate::canvas::new();
     surface.set_draw_func(move |area, cr, w, h| {
         let palette = theme::palette();
         let (w, h) = (f64::from(w), f64::from(h));
@@ -548,7 +551,7 @@ fn wrapped(label: gtk::Label) -> gtk::Label {
 /// hovered, or all the time, in the accent, if it's `lit`.
 pub fn row(s: f64, content: &impl IsA<gtk::Widget>, lit: bool) -> gtk::Overlay {
     let hovered = Rc::new(Cell::new(false));
-    let background = gtk::DrawingArea::new();
+    let background = crate::canvas::new();
     background.set_draw_func({
         let hovered = hovered.clone();
         move |_, cr, w, h| {
@@ -579,7 +582,7 @@ pub fn micro_label(s: f64, text: &str) -> gtk::Label {
 
 /// A hairline between sections of a card.
 pub fn divider() -> gtk::DrawingArea {
-    let line = gtk::DrawingArea::builder().content_height(1).build();
+    let line = crate::canvas::builder().content_height(1).build();
     line.set_draw_func(|_, cr, w, h| {
         theme::set_source(cr, theme::HAIR);
         cr.rectangle(0.0, 0.0, f64::from(w), f64::from(h));
@@ -655,7 +658,7 @@ pub fn clickable(area: &gtk::DrawingArea, hovered: &Rc<Cell<bool>>, enabled: boo
 
 /// An on/off switch: a pill track with a knob that sits right when on.
 pub fn switch(s: f64, on: bool, enabled: bool, pressed: impl Fn() + 'static) -> gtk::DrawingArea {
-    let area = gtk::DrawingArea::builder().content_width((30.0 * s).round() as i32).content_height((16.0 * s).round() as i32).valign(gtk::Align::Center).build();
+    let area = crate::canvas::builder().content_width((30.0 * s).round() as i32).content_height((16.0 * s).round() as i32).valign(gtk::Align::Center).build();
     let hovered = Rc::new(Cell::new(false));
     area.set_draw_func({
         let hovered = hovered.clone();

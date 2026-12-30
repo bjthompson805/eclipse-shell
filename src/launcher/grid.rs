@@ -65,7 +65,7 @@ impl Grid {
     fn tile(self: &Rc<Self>, index: usize, app: &gio::AppInfo) -> gtk::Overlay {
         let s = self.s;
         let px = |v: f64| (v * s).round() as i32;
-        let back = gtk::DrawingArea::new();
+        let back = crate::canvas::new();
         back.set_size_request(-1, px(84.0));
         back.set_draw_func({
             let grid = Rc::downgrade(self);

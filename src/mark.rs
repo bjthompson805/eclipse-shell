@@ -53,7 +53,7 @@ fn image(path: &std::path::Path, px: i32) -> Option<Pixbuf> {
 /// The mark at `size` logical px square.
 pub fn mark(size: f64) -> gtk::DrawingArea {
     let px = size.round() as i32;
-    let area = gtk::DrawingArea::builder().content_width(px).content_height(px).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+    let area = crate::canvas::builder().content_width(px).content_height(px).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
     area.set_draw_func(|_, cr, w, h| draw(cr, f64::from(w.min(h))));
     theme::on_palette_change({
         let area = area.downgrade();

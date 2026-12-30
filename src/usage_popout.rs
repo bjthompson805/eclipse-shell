@@ -167,7 +167,7 @@ fn section(s: f64, title: &str, spacing: f64) -> gtk::Box {
 
 /// A thin rounded track filled to `fraction`.
 fn meter(s: f64, fraction: f64, fill: Rgba) -> gtk::DrawingArea {
-    let bar = gtk::DrawingArea::builder().content_height((3.0 * s).round().max(1.0) as i32).hexpand(true).valign(gtk::Align::Center).build();
+    let bar = crate::canvas::builder().content_height((3.0 * s).round().max(1.0) as i32).hexpand(true).valign(gtk::Align::Center).build();
     bar.set_draw_func(move |_, cr, w, h| {
         let (w, h) = (f64::from(w), f64::from(h));
         let pill = |cr: &cairo::Context, width: f64| theme::rounded_rect(cr, 0.0, 0.0, width, h, h / 2.0);
@@ -225,7 +225,7 @@ fn day_row(s: f64, day: &str, tokens: u64, peak: u64, today: bool) -> gtk::Box {
 /// model's total.
 fn model_row(s: f64, name: &str, tokens: u64, share: f64) -> gtk::Overlay {
     let radius = 6.0 * s;
-    let background = gtk::DrawingArea::new();
+    let background = crate::canvas::new();
     background.set_draw_func(move |_, cr, w, h| {
         let (w, h) = (f64::from(w), f64::from(h));
         theme::rounded_rect(cr, 0.0, 0.0, w, h, radius);

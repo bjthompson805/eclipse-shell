@@ -204,7 +204,7 @@ fn chip(s: f64, glyph: &str, text: &str) -> gtk::Overlay {
     let content = gtk::Box::builder().spacing(px(5.0)).margin_start(px(8.0)).margin_end(px(9.0)).margin_top(px(4.0)).margin_bottom(px(4.0)).build();
     content.append(&theme::icon_glyph(glyph, 13.0 * s, ICON_DIM));
     content.append(&TextStyle::new(10.0 * s, pango::Weight::Medium, SUBTLE).label(text));
-    let back = gtk::DrawingArea::new();
+    let back = crate::canvas::new();
     back.set_draw_func(move |_, cr, w, h| {
         let palette = theme::palette();
         let (w, h) = (f64::from(w), f64::from(h));
@@ -227,7 +227,7 @@ fn chip(s: f64, glyph: &str, text: &str) -> gtk::Overlay {
 /// Columns of hour, glyph and temperature, the temperatures joined by a
 /// smooth curve, with the chance of rain as bars along the bottom.
 fn hourly(s: f64, hours: &[Hour]) -> gtk::DrawingArea {
-    let area = gtk::DrawingArea::builder().height_request((118.0 * s).round() as i32).hexpand(true).build();
+    let area = crate::canvas::builder().height_request((118.0 * s).round() as i32).hexpand(true).build();
     let hours = hours.to_vec();
     area.set_draw_func(move |_, cr, w, _| draw_hourly(cr, f64::from(w), &hours, s));
     area
@@ -339,7 +339,7 @@ fn day_row(s: f64, day: &Day, today: bool, now: Option<f64>, week: (f64, f64)) -
     low.set_xalign(1.0);
     row.append(&low);
 
-    let bar = gtk::DrawingArea::builder().hexpand(true).build();
+    let bar = crate::canvas::builder().hexpand(true).build();
     let (lo, hi) = (day.low, day.high);
     bar.set_draw_func(move |_, cr, w, h| draw_range(cr, f64::from(w), f64::from(h), (lo, hi), now, week, s));
     row.append(&bar);
@@ -391,7 +391,7 @@ fn draw_range(cr: &cairo::Context, w: f64, h: f64, (lo, hi): (f64, f64), now: Op
 fn sun_arc(s: f64, day: &Day, now: i32) -> gtk::Box {
     let px = |v: f64| (v * s).round() as i32;
     let view = gtk::Box::new(gtk::Orientation::Vertical, px(2.0));
-    let arc = gtk::DrawingArea::builder().height_request(px(46.0)).hexpand(true).build();
+    let arc = crate::canvas::builder().height_request(px(46.0)).hexpand(true).build();
     let (rise, set) = (day.sunrise, day.sunset);
     arc.set_draw_func(move |_, cr, w, h| draw_sun_arc(cr, f64::from(w), f64::from(h), rise, set, now, s));
     view.append(&arc);

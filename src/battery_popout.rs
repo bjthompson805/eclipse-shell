@@ -440,7 +440,7 @@ fn info_row(s: f64, label: &str, value: &str) -> gtk::Box {
 
 
 fn meter(s: f64, fraction: f64, fill: Rgba) -> gtk::DrawingArea {
-    let bar = gtk::DrawingArea::builder().content_height((6.0 * s).round() as i32).hexpand(true).build();
+    let bar = crate::canvas::builder().content_height((6.0 * s).round() as i32).hexpand(true).build();
     bar.set_draw_func(move |_, cr, w, h| {
         let (w, h) = (f64::from(w), f64::from(h));
         theme::rounded_rect(cr, 0.0, 0.0, w, h, h / 2.0);
@@ -461,7 +461,7 @@ fn meter(s: f64, fraction: f64, fill: Rgba) -> gtk::DrawingArea {
 /// A small square button holding a glyph, outlined on hover.
 fn step_button(s: f64, glyph: &'static str, enabled: bool, pressed: impl Fn() + 'static) -> gtk::DrawingArea {
     let px = (20.0 * s).round() as i32;
-    let area = gtk::DrawingArea::builder().content_width(px).content_height(px).valign(gtk::Align::Center).build();
+    let area = crate::canvas::builder().content_width(px).content_height(px).valign(gtk::Align::Center).build();
     let hovered = Rc::new(Cell::new(false));
     area.set_draw_func({
         let hovered = hovered.clone();
@@ -483,7 +483,7 @@ fn step_button(s: f64, glyph: &'static str, enabled: bool, pressed: impl Fn() + 
 }
 
 fn profile_tab(s: f64, profile: Profile, current: bool, enabled: bool, pressed: impl Fn() + 'static) -> gtk::DrawingArea {
-    let area = gtk::DrawingArea::builder().content_height((26.0 * s).round() as i32).hexpand(true).build();
+    let area = crate::canvas::builder().content_height((26.0 * s).round() as i32).hexpand(true).build();
     let hovered = Rc::new(Cell::new(false));
     area.set_draw_func({
         let hovered = hovered.clone();

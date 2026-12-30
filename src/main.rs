@@ -6,6 +6,7 @@ mod battery_popout;
 mod bluetooth;
 mod bluetooth_popout;
 mod calendar;
+mod canvas;
 mod capture;
 mod app_window;
 mod clipboard;
@@ -339,10 +340,30 @@ pub fn exe() -> std::io::Result<std::path::PathBuf> {
     EXE.get_or_init(std::env::current_exe).as_ref().map(Clone::clone).map_err(|e| std::io::Error::new(e.kind(), e.to_string()))
 }
 
+static CHOSE_RENDERER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Has GTK draw with its GL renderer, unless GSK_RENDERER says otherwise.
+/// Vulkan, its own first choice, takes two to three times the CPU for each
+/// frame of what the shell draws, enough to halve the frame rate of a card
+/// dragged off the bar.
+fn choose_renderer() {
+    if std::env::var_os("GSK_RENDERER").is_none() {
+        // SAFETY: called first thing in main, before any other thread starts.
+        unsafe { std::env::set_var("GSK_RENDERER", "gl") };
+        CHOSE_RENDERER.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Whether GSK_RENDERER is set by the shell, not by the user.
+pub(crate) fn chose_renderer() -> bool {
+    CHOSE_RENDERER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The first instance runs the shell. Later invocations, e.g.
 /// `eclipse-shell toggle-launcher` from a keybinding, are forwarded to it over
 /// D-Bus by GApplication and exit straight away.
 fn main() -> glib::ExitCode {
+    choose_renderer();
     let _ = exe();
     // The live wallpaper runs as a process of its own, without GTK.
     let args: Vec<String> = std::env::args().collect();

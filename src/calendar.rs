@@ -118,7 +118,7 @@ impl Calendar {
         let header = gtk::Box::builder().height_request((46.0 * s).round() as i32).build();
         header.append(&titles);
 
-        let grid = gtk::DrawingArea::new();
+        let grid = crate::canvas::new();
         let set_title = {
             let (title, view) = (title.clone(), self.view.clone());
             move || {
@@ -303,7 +303,7 @@ fn draw_grid(cr: &cairo::Context, w: f64, s: f64, head_h: f64, cell_h: f64, gap:
 /// A square paging button with a chevron, outlined on hover.
 fn arrow(s: f64, delta: i32, pressed: impl Fn() + 'static) -> gtk::DrawingArea {
     let px = (24.0 * s).round() as i32;
-    let area = gtk::DrawingArea::builder().content_width(px).content_height(px).build();
+    let area = crate::canvas::builder().content_width(px).content_height(px).build();
     area.set_cursor_from_name(Some("pointer"));
     let hovered = Rc::new(Cell::new(false));
     area.set_draw_func({
@@ -354,7 +354,7 @@ fn arrow(s: f64, delta: i32, pressed: impl Fn() + 'static) -> gtk::DrawingArea {
 
 /// A hairline across the card with space above and below.
 fn rule(s: f64, above: f64, below: f64) -> gtk::DrawingArea {
-    let line = gtk::DrawingArea::builder().content_height(1).margin_top((above * s).round() as i32).margin_bottom((below * s).round() as i32).build();
+    let line = crate::canvas::builder().content_height(1).margin_top((above * s).round() as i32).margin_bottom((below * s).round() as i32).build();
     line.set_draw_func(|_, cr, w, h| {
         theme::set_source(cr, HAIR);
         cr.rectangle(0.0, 0.0, f64::from(w), f64::from(h));

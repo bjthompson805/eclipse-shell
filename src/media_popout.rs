@@ -316,7 +316,7 @@ impl MediaPopout {
 
     fn art_view(self: &Rc<Self>, s: f64) -> gtk::DrawingArea {
         let size = (ART * s).round() as i32;
-        let area = gtk::DrawingArea::builder().content_width(size).content_height(size).valign(gtk::Align::Start).build();
+        let area = crate::canvas::builder().content_width(size).content_height(size).valign(gtk::Align::Start).build();
         let popout = Rc::downgrade(self);
         area.set_draw_func(move |_, cr, w, h| {
             let Some(p) = popout.upgrade() else { return };
@@ -365,7 +365,7 @@ impl MediaPopout {
     fn seek_view(self: &Rc<Self>, s: f64, player: &Player, length: Duration) -> gtk::Box {
         let px = |v: f64| (v * s).round() as i32;
         let view = gtk::Box::new(gtk::Orientation::Vertical, px(4.0));
-        let line = gtk::DrawingArea::builder().height_request(px(14.0)).hexpand(true).build();
+        let line = crate::canvas::builder().height_request(px(14.0)).hexpand(true).build();
         let times = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         let style = TextStyle::new(9.5 * s, pango::Weight::Medium, DIM).mono();
         let elapsed = style.label("");
@@ -611,7 +611,7 @@ fn icon_button(s: f64, glyph: &'static str, px: f64, filled: bool, enabled: bool
 /// Play or pause, in an accent circle that lightens on hover.
 fn play_button(s: f64, playing: bool, pressed: impl Fn() + 'static) -> gtk::DrawingArea {
     let size = (42.0 * s).round() as i32;
-    let area = gtk::DrawingArea::builder().content_width(size).content_height(size).valign(gtk::Align::Center).build();
+    let area = crate::canvas::builder().content_width(size).content_height(size).valign(gtk::Align::Center).build();
     let hovered = Rc::new(Cell::new(false));
     area.set_draw_func({
         let hovered = hovered.clone();
@@ -654,7 +654,7 @@ fn player_chip(s: f64, name: &str, current: bool, pressed: impl Fn() + 'static) 
     label.set_margin_top(y);
     label.set_margin_bottom(y);
     let hovered = Rc::new(Cell::new(false));
-    let back = gtk::DrawingArea::new();
+    let back = crate::canvas::new();
     back.set_draw_func({
         let hovered = hovered.clone();
         move |_, cr, w, h| {

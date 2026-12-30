@@ -247,7 +247,7 @@ fn pick_row(s: f64, node: &Node, current: bool, pressed: impl Fn() + 'static) ->
     popout::fill(&name);
     content.append(&name);
     if current {
-        let dot = gtk::DrawingArea::builder().content_width(px(5.0)).content_height(px(5.0)).valign(gtk::Align::Center).build();
+        let dot = crate::canvas::builder().content_width(px(5.0)).content_height(px(5.0)).valign(gtk::Align::Center).build();
         dot.set_draw_func(move |_, cr, w, h| {
             let (w, h) = (f64::from(w), f64::from(h));
             cr.arc(w / 2.0, h / 2.0, w.min(h) / 2.0, 0.0, std::f64::consts::TAU);

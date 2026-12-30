@@ -43,7 +43,7 @@ fn fill_card(holder: &gtk::Box, s: f64, art: &Rc<RefCell<(String, Option<cairo::
     };
     holder.set_visible(true);
 
-    let cover = gtk::DrawingArea::builder().content_width(px(44.0)).content_height(px(44.0)).build();
+    let cover = crate::canvas::builder().content_width(px(44.0)).content_height(px(44.0)).build();
     cover.set_draw_func({
         let art = art.clone();
         move |_, cr, w, h| {
@@ -118,7 +118,7 @@ fn fill_card(holder: &gtk::Box, s: f64, art: &Rc<RefCell<(String, Option<cairo::
     row.append(&cover);
     row.append(&text);
     row.append(&controls);
-    let back = gtk::DrawingArea::new();
+    let back = crate::canvas::new();
     back.set_draw_func(move |_, cr, w, h| {
         let palette = theme::palette();
         theme::rounded_rect(cr, 0.5, 0.5, f64::from(w) - 1.0, f64::from(h) - 1.0, 11.0 * s);
@@ -170,7 +170,7 @@ fn bubble(s: f64, glyph: &str, name: &str) -> gtk::Overlay {
     label.set_margin_start(px(6.0));
     label.set_margin_end(px(6.0));
     column.append(&label);
-    let back = gtk::DrawingArea::new();
+    let back = crate::canvas::new();
     back.set_size_request(px(76.0), px(76.0));
     back.set_draw_func(move |_, cr, w, h| {
         let palette = theme::palette();

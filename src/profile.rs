@@ -237,7 +237,7 @@ fn card(s: f64, facts: &Facts, updaters: &mut Vec<Box<dyn Fn(&Stats)>>) -> gtk::
 
 /// The portrait: the mark in orbit over a dot grid, with corner ticks.
 fn orbit_window(s: f64) -> gtk::DrawingArea {
-    let area = gtk::DrawingArea::builder().content_height((118.0 * s).round() as i32).hexpand(true).build();
+    let area = crate::canvas::builder().content_height((118.0 * s).round() as i32).hexpand(true).build();
     area.set_draw_func(move |_, cr, w, h| {
         let palette = theme::palette();
         let (w, h) = (f64::from(w), f64::from(h));
@@ -319,7 +319,7 @@ fn orbit_window(s: f64) -> gtk::DrawingArea {
 fn ring(s: f64) -> (gtk::Overlay, impl Fn(Option<f64>)) {
     let size = (40.0 * s).round() as i32;
     let value = Rc::new(Cell::new(0.0_f64));
-    let area = gtk::DrawingArea::builder().content_width(size).content_height(size).valign(gtk::Align::Center).build();
+    let area = crate::canvas::builder().content_width(size).content_height(size).valign(gtk::Align::Center).build();
     area.set_draw_func({
         let value = value.clone();
         move |_, cr, w, h| {
@@ -357,7 +357,7 @@ fn chip(s: f64, text: &str) -> gtk::Overlay {
     label.set_margin_end((6.0 * s).round() as i32);
     label.set_margin_top((2.0 * s).round() as i32);
     label.set_margin_bottom((2.0 * s).round() as i32);
-    let back = gtk::DrawingArea::new();
+    let back = crate::canvas::new();
     back.set_draw_func(move |_, cr, w, h| {
         let a = theme::palette().accent;
         theme::rounded_rect(cr, 0.5, 0.5, f64::from(w) - 1.0, f64::from(h) - 1.0, 3.0 * s);
@@ -377,7 +377,7 @@ fn chip(s: f64, text: &str) -> gtk::Overlay {
 
 /// A hairline that fills the space it's given; dotted for spec lines.
 fn rule(solid: bool) -> gtk::DrawingArea {
-    let line = gtk::DrawingArea::builder().content_height(1).hexpand(true).valign(gtk::Align::Center).build();
+    let line = crate::canvas::builder().content_height(1).hexpand(true).valign(gtk::Align::Center).build();
     line.set_draw_func(move |_, cr, w, _| {
         theme::set_source(cr, HAIR);
         if solid {
@@ -395,7 +395,7 @@ fn rule(solid: bool) -> gtk::DrawingArea {
 }
 
 fn accent_bar(s: f64) -> gtk::DrawingArea {
-    let bar = gtk::DrawingArea::builder().content_width((2.0 * s).round().max(2.0) as i32).build();
+    let bar = crate::canvas::builder().content_width((2.0 * s).round().max(2.0) as i32).build();
     bar.set_draw_func(|_, cr, w, h| {
         theme::set_source(cr, theme::palette().accent);
         cr.rectangle(0.0, 0.0, f64::from(w), f64::from(h));
@@ -406,7 +406,7 @@ fn accent_bar(s: f64) -> gtk::DrawingArea {
 
 fn dots(s: f64) -> gtk::DrawingArea {
     let r = 2.0 * s;
-    let area = gtk::DrawingArea::builder().content_width((r * 2.0 * 5.0 + 4.0 * 4.0 * s).ceil() as i32).content_height((r * 2.0).ceil() as i32).valign(gtk::Align::Center).build();
+    let area = crate::canvas::builder().content_width((r * 2.0 * 5.0 + 4.0 * 4.0 * s).ceil() as i32).content_height((r * 2.0).ceil() as i32).valign(gtk::Align::Center).build();
     area.set_draw_func(move |_, cr, _, h| {
         let palette = theme::palette();
         for i in 0..5 {
@@ -422,7 +422,7 @@ fn dots(s: f64) -> gtk::DrawingArea {
 /// A meter line whose fill fraction can change.
 fn meter(s: f64, height: f64) -> (gtk::DrawingArea, Rc<Cell<f64>>) {
     let fraction = Rc::new(Cell::new(0.0_f64));
-    let bar = gtk::DrawingArea::builder().content_height((height * s).round() as i32).hexpand(true).build();
+    let bar = crate::canvas::builder().content_height((height * s).round() as i32).hexpand(true).build();
     bar.set_draw_func({
         let fraction = fraction.clone();
         move |_, cr, w, h| {
@@ -508,7 +508,7 @@ fn sheet(s: f64, facts: &Facts, updaters: &mut Vec<Box<dyn Fn(&Stats)>>) -> gtk:
     ];
     for (i, (name, read)) in columns.into_iter().enumerate() {
         if i > 0 {
-            let split = gtk::DrawingArea::builder().content_width(1).margin_start(px(10.0)).margin_end(px(10.0)).build();
+            let split = crate::canvas::builder().content_width(1).margin_start(px(10.0)).margin_end(px(10.0)).build();
             split.set_draw_func(|_, cr, w, h| {
                 theme::set_source(cr, HAIR);
                 cr.rectangle(0.0, 0.0, f64::from(w), f64::from(h));
@@ -594,7 +594,7 @@ fn spec(s: f64, name: &str, value: &str) -> gtk::Box {
 /// The wallust palette's sixteen colours as one strip.
 fn swatches(s: f64) -> gtk::DrawingArea {
     let colours = Rc::new(RefCell::new(wallust_colours()));
-    let area = gtk::DrawingArea::builder().content_height((22.0 * s).round() as i32).hexpand(true).build();
+    let area = crate::canvas::builder().content_height((22.0 * s).round() as i32).hexpand(true).build();
     area.set_draw_func({
         let colours = colours.clone();
         move |_, cr, w, h| {

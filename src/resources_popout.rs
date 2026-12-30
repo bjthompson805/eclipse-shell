@@ -198,7 +198,7 @@ fn metric(s: f64, label: &str, value: &str, history: &std::collections::VecDeque
     let section = gtk::Box::new(gtk::Orientation::Vertical, (6.0 * s).round() as i32);
     section.append(&metric_head(s, label, value, warn));
     let series: Vec<f64> = history.iter().copied().collect();
-    let spark = gtk::DrawingArea::builder().content_height((18.0 * s).round() as i32).hexpand(true).build();
+    let spark = crate::canvas::builder().content_height((18.0 * s).round() as i32).hexpand(true).build();
     let color = warn_color(warn);
     spark.set_draw_func(move |_, cr, w, h| {
         let (w, h) = (f64::from(w), f64::from(h));
@@ -236,7 +236,7 @@ fn cell(s: f64, name: &str, value: &str, fraction: f64, warn: bool, name_px: f64
 }
 
 fn bar(s: f64, height: f64, fraction: f64, fill: Rgba) -> gtk::DrawingArea {
-    let area = gtk::DrawingArea::builder().content_height((height * s).round() as i32).hexpand(true).build();
+    let area = crate::canvas::builder().content_height((height * s).round() as i32).hexpand(true).build();
     area.set_draw_func(move |_, cr, w, h| {
         let (w, h) = (f64::from(w), f64::from(h));
         theme::rounded_rect(cr, 0.0, 0.0, w, h, h / 2.0);

@@ -1,7 +1,8 @@
 //! Eased tweens driven by GTK's frame clock.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gtk::glib;
 use gtk::prelude::*;
@@ -148,22 +149,37 @@ where
     });
 }
 
-/// Calls `frame` every frame while `widget` is mapped, with the frame time in
-/// milliseconds. For continuous effects (breathing, drifting) only.
+/// How often [`while_mapped`] calls: about 15 times a second. Its effects move
+/// slowly enough that more would only keep the CPU busy.
+const DRIFT_EVERY: Duration = Duration::from_millis(66);
+
+/// Calls `frame` some 15 times a second while `widget` is mapped, with the
+/// time in milliseconds. For slow continuous effects (breathing, drifting)
+/// only.
 pub fn while_mapped<W, F>(widget: &W, frame: F)
 where
     W: IsA<gtk::Widget>,
     F: Fn(&gtk::Widget, f64) + 'static,
 {
     let frame = Rc::new(frame);
+    // Unmapped and mapped again within a tick, the last timer carries on.
+    let running = Rc::new(Cell::new(false));
     widget.connect_map(move |widget| {
-        let frame = frame.clone();
-        widget.add_tick_callback(move |widget, clock| {
-            if !widget.is_mapped() {
-                return glib::ControlFlow::Break;
+        let widget = widget.upcast_ref::<gtk::Widget>();
+        frame(widget, glib::monotonic_time() as f64 / 1000.0);
+        if running.replace(true) {
+            return;
+        }
+        let (widget, frame, running) = (widget.downgrade(), frame.clone(), running.clone());
+        glib::timeout_add_local(DRIFT_EVERY, move || match widget.upgrade().filter(|w| w.is_mapped()) {
+            Some(widget) => {
+                frame(&widget, glib::monotonic_time() as f64 / 1000.0);
+                glib::ControlFlow::Continue
             }
-            frame(widget.upcast_ref(), clock.frame_time() as f64 / 1000.0);
-            glib::ControlFlow::Continue
+            None => {
+                running.set(false);
+                glib::ControlFlow::Break
+            }
         });
     });
 }

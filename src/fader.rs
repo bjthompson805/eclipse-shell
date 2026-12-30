@@ -56,7 +56,7 @@ impl Fader {
         let widget = gtk::Box::builder().spacing(px(11.0)).height_request(px(28.0)).build();
         let glyph = theme::icon_glyph(options.glyphs.0, options.glyph_px, ICON_DIM);
         glyph.set_size_request(px(20.0), px(20.0));
-        let track = gtk::DrawingArea::builder().hexpand(true).build();
+        let track = crate::canvas::builder().hexpand(true).build();
         track.set_cursor_from_name(Some("pointer"));
         let readout = gtk::Label::new(None);
         readout.set_size_request(px(34.0), -1);

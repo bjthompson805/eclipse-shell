@@ -25,6 +25,8 @@ use crate::{config, hint};
 /// The card coming away under the pointer, and gliding to a place by itself.
 const TEAR_MS: f64 = 260.0;
 const GLIDE_MS: f64 = 420.0;
+/// Gliding back to the bar.
+const DOCK_MS: f64 = 300.0;
 const FADE_MS: f64 = 160.0;
 /// How far the handle is pulled down before the card comes off the bar, how
 /// close to the bar it goes back on, and where a click leaves it; before
@@ -45,10 +47,16 @@ pub(super) struct Float {
     grip: gtk::DrawingArea,
     close: gtk::DrawingArea,
     shadow: gtk::DrawingArea,
+    /// Holds the shadow and moves it: a widget whose own margins change is
+    /// drawn anew, and the shadow is the dearest part to draw.
+    shadow_slot: gtk::Box,
     /// 0 on the bar .. 1 free of it.
     freedom: Rc<RefCell<Tween>>,
     /// The same, for the card's drawing.
     pub(super) freed: Rc<Cell<f64>>,
+    /// Going back and as good as there, so drawn as part of the bar: the
+    /// glide's soft end would leave its top edge showing a while longer.
+    pub(super) joined: Rc<Cell<bool>>,
     /// The card's top-left when free.
     at: Cell<(f64, f64)>,
     /// Its left when docked, and where it hangs under its bar item.
@@ -56,6 +64,9 @@ pub(super) struct Float {
     home_x: Cell<f64>,
     /// While dragged: where the card would be, had it followed all along.
     dragging: Cell<Option<(f64, f64)>>,
+    /// Whether this drag has had it off the bar, so isn't a click, wherever
+    /// it ends.
+    pulled: Cell<bool>,
     /// How lit the handle is, and how visible the X.
     lit: Rc<RefCell<Tween>>,
     shown: Rc<RefCell<Tween>>,
@@ -65,16 +76,22 @@ pub(super) struct Float {
 impl Float {
     pub(super) fn new() -> Self {
         round_corners();
+        let shadow = crate::canvas::builder().hexpand(true).build();
+        let shadow_slot = gtk::Box::builder().halign(gtk::Align::Start).valign(gtk::Align::Start).can_target(false).visible(false).build();
+        shadow_slot.append(&shadow);
         Self {
-            grip: gtk::DrawingArea::builder().valign(gtk::Align::Start).build(),
-            close: gtk::DrawingArea::builder().halign(gtk::Align::Start).valign(gtk::Align::Start).visible(false).build(),
-            shadow: gtk::DrawingArea::builder().halign(gtk::Align::Start).valign(gtk::Align::Start).can_target(false).visible(false).build(),
+            grip: crate::canvas::builder().valign(gtk::Align::Start).build(),
+            close: crate::canvas::builder().halign(gtk::Align::Start).valign(gtk::Align::Start).visible(false).build(),
+            shadow,
+            shadow_slot,
             freedom: Tween::closed(GLIDE_MS, MORPH),
             freed: Rc::default(),
+            joined: Rc::default(),
             at: Cell::default(),
             dock_x: Cell::default(),
             home_x: Cell::default(),
             dragging: Cell::default(),
+            pulled: Cell::default(),
             lit: Tween::closed(FADE_MS, MORPH),
             shown: Tween::closed(FADE_MS, MORPH),
             s: Cell::new(1.0),
@@ -89,8 +106,8 @@ impl Float {
     }
 
     /// Goes under the card.
-    pub(super) fn shadow(&self) -> &gtk::DrawingArea {
-        &self.shadow
+    pub(super) fn shadow(&self) -> &gtk::Box {
+        &self.shadow_slot
     }
 
     /// Free of the bar, or on its way.
@@ -276,6 +293,7 @@ impl Popout {
         // From where it is, even mid-glide.
         let here = self.position();
         f.dragging.set(Some(here));
+        f.pulled.set(false);
         if f.free() {
             f.at.set(here);
             f.freedom.borrow_mut().jump(1.0);
@@ -303,6 +321,7 @@ impl Popout {
         // whenever it comes off or goes back on.
         f.dock_x.set(self.within((x, y)).0);
         if !f.free() && above > TEAR * s {
+            f.pulled.set(true);
             self.set_free(true, TEAR_MS);
         } else if f.free() && above < CATCH * s {
             self.set_free(false, TEAR_MS);
@@ -318,7 +337,7 @@ impl Popout {
         }
         f.grip.set_cursor_from_name(Some("grab"));
         self.light(f.grip.state_flags().contains(gtk::StateFlags::PRELIGHT));
-        if click && !f.free() {
+        if click && !f.free() && !f.pulled.get() {
             f.at.set((f.dock_x.get(), self.top.get() + DROP * f.s.get()));
             return self.set_free(true, GLIDE_MS);
         }
@@ -336,7 +355,7 @@ impl Popout {
         }
         f.dragging.set(None);
         f.dock_x.set(f.home_x.get());
-        self.set_free(false, GLIDE_MS);
+        self.set_free(false, DOCK_MS);
     }
 
     fn set_free(self: &Rc<Self>, free: bool, ms: f64) {
@@ -345,7 +364,7 @@ impl Popout {
         if free {
             self.curtain.add_css_class("free");
             f.close.set_visible(true);
-            f.shadow.set_visible(true);
+            f.shadow_slot.set_visible(true);
         } else {
             self.curtain.remove_css_class("free");
             f.close.set_visible(false);
@@ -395,7 +414,7 @@ impl Popout {
     pub(super) fn fade(&self, t: f64) {
         self.card.set_opacity(t);
         if let Some(f) = &self.float {
-            f.shadow.set_opacity(t);
+            f.shadow_slot.set_opacity(t);
             f.close.set_opacity(t.min(f.shown.borrow().value));
         }
         if t <= 0.0 {
@@ -454,10 +473,13 @@ impl Popout {
         let Some(f) = &self.float else { return };
         self.card.set_margin_start(x.round() as i32);
         let t = f.freedom.borrow().value;
-        if f.freed.replace(t) != t {
+        // Within a pixel of the bar it covers the bar's edge line; its top
+        // corners are square again by 0.4 (see `body`).
+        let joined = !f.free() && t < 0.4 && y - self.top.get() < 1.5;
+        if (f.freed.replace(t), f.joined.replace(joined)) != (t, joined) {
             self.card.child().into_iter().for_each(|body| body.queue_draw());
         }
-        f.shadow.set_visible(t > 0.0);
+        f.shadow_slot.set_visible(t > 0.0);
         if t <= 0.0 {
             return;
         }
@@ -467,10 +489,10 @@ impl Popout {
         let (left, top) = (x + flare(), y + self.seam.get());
         let (right, bottom) = (x + w - flare(), y + h);
         let spread = SPREAD * s;
-        f.shadow.set_margin_start((left - spread).max(0.0).round() as i32);
-        f.shadow.set_margin_top((top - spread).max(0.0).round() as i32);
-        f.shadow.set_size_request((right - left + 2.0 * spread).round() as i32, (bottom - top + 2.0 * spread).round() as i32);
-        f.shadow.set_opacity(t);
+        f.shadow_slot.set_margin_start((left - spread).max(0.0).round() as i32);
+        f.shadow_slot.set_margin_top((top - spread).max(0.0).round() as i32);
+        f.shadow_slot.set_size_request((right - left + 2.0 * spread).round() as i32, (bottom - top + 2.0 * spread).round() as i32);
+        f.shadow_slot.set_opacity(t);
         let badge = (right - (BADGE_IN + BADGE / 2.0) * s, top + (BADGE_IN - BADGE / 2.0) * s);
         f.close.set_margin_start(badge.0.max(0.0).round() as i32);
         f.close.set_margin_top(badge.1.max(0.0).round() as i32);
